@@ -21,7 +21,7 @@ from trial import open_trial,TrialSteps
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.2.2')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.2.3')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -300,7 +300,10 @@ class App:
                 result=Search(term,log).run(desk,decide,mode=='preview')
             else:
                 if mode!='capture':
-                    desk.perform(frame,mode,area,term,end)
+                    op='manual_click' if mode=='focus' else mode
+                    report=desk.perform(frame,op,area,term,end)
+                    if report:
+                        log(report+' · 已发出一次点击，播放状态待核实')
                     desk.delay(.55)
                 result=(desk.capture(),{'box_px':area} if mode!='capture' else {},
                         '截图已更新' if mode=='capture' else '已发出手动动作，请检查新截图')

@@ -3,7 +3,8 @@ import ctypes as C
 from ctypes import wintypes as W
 import os
 import time
-from core import Frame, Halt, require
+from core import Frame, Halt, PatchChanged, require
+import hover
 
 U=C.WinDLL('user32',use_last_error=True)
 G=C.WinDLL('gdi32',use_last_error=True)
@@ -147,10 +148,11 @@ def box_of(hwnd):
     require(w*h<=9000000,'窗口过大，请缩小后重试')
     return p.x,p.y,w,h
 
-def unobstructed(hwnd,rect):
+def unobstructed(hwnd,rect,control_point=None):
     x,y,w,h=rect
     found=[]
     blockers=[]
+    layers=[]
     @enum_cb
     def check(other,_):
         if other==hwnd:
@@ -161,6 +163,11 @@ def unobstructed(hwnd,rect):
                 and window_rect(other,C.byref(r)) and r.right>r.left and r.bottom>r.top
                 and r.left<x+w and r.right>x and r.top<y+h and r.bottom>y):
             if player_layer(hwnd,other):
+                if control_point is not None:
+                    cx,cy=control_point
+                    if (r.left<=cx<r.left+(r.right-r.left)*.25 and
+                            r.bottom-(r.bottom-r.top)*.25<=cy<r.bottom):
+                        layers.append(other)
                 return 1  # Keep checking for other windows above the player.
             blockers.append(other)
             return 0
@@ -171,6 +178,7 @@ def unobstructed(hwnd,rect):
         raise Halt(f'目标窗口可能被遮挡 · HWND 0x{other:X} · PID {pid(other)} · '
                    f'类名 {window_class(other) or "未知"}')
     require(found,'未能确认目标窗口的遮挡状态，请刷新窗口后重试')
+    return layers[0] if len(layers)==1 else None
 
 def grab(rect):
     x,y,w,h=rect
@@ -277,6 +285,9 @@ class Desktop:
         return Frame(f'F{self.index:03}',rect,data,stamp)
 
     def perform(self,frame,op,box,term,deadline):
+        manual=op=='manual_click'
+        if manual:
+            op='focus'
         require(op in ('focus','submit','dismiss','type','enter','move'),'动作无效')
         point=frame.pos(box)
         def validate():
@@ -285,18 +296,44 @@ class Desktop:
             hit=ancestor(at(W.POINT(*point)),GA_ROOT)
             require(hit==self.hwnd or (op in ('move','focus','submit','dismiss') and
                     player_layer(self.hwnd,hit)), '目标点已被其他窗口遮挡')
-        frame.check_patch(self.capture(),box,time.monotonic())
-        validate()
+            return hit
+        before=self.capture()
+        frame.check_patch(before,box,time.monotonic())
+        first_hit=validate()
+        control=None
+        if manual and box[2]-box[0]==box[3]-box[1]==1:
+            control=unobstructed(self.hwnd,frame.rect,point)
         if op in ('focus','submit','dismiss','move'):
             self.pointer=None
             require(move(*point),'鼠标移动失败')
             self.pointer=point
             if op=='move': return
             self.delay(.08)
-            # Refuse a changed hover target instead of clicking a stale popup.
-            frame.check_patch(self.capture(),box,time.monotonic())
-            validate()
+            hovered=self.capture()
+            report=None
+            try:
+                frame.check_patch(hovered,box,time.monotonic())
+            except PatchChanged as change:
+                # Only a selected manual point on the verified player control strip.
+                if not control or first_hit not in (self.hwnd,control):
+                    raise
+                def verify_control():
+                    require(unobstructed(self.hwnd,frame.rect,point)==control
+                            and validate()==first_hit,'播放组件或鼠标落点已改变，取消点击')
+                verify_control()
+                patch=hover.sample(hovered,box)
+                icon=hover.highlight(hover.sample(frame,box),hover.sample(before,box),patch)
+                self.delay(.31)
+                latest=self.capture()
+                frame.check_geometry(latest,time.monotonic())
+                hover.stable(patch,hover.sample(latest,box))
+                verify_control()
+                report=f'悬停复核通过 · {icon} · 变化 {change.ratio:.2%} · 两帧稳定'
+            final_hit=validate()
+            if report:
+                require(final_hit==first_hit,'点击前目标窗口发生变化，取消点击')
             click()
+            return report
         elif op=='type':
             keys(term)
         else:

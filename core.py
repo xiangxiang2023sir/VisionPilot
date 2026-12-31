@@ -8,6 +8,12 @@ from dataclasses import dataclass
 class Halt(Exception):
     """Known stop condition, safe to display."""
 
+class PatchChanged(Halt):
+    """Only a visual delta, never an expired frame or invalid geometry."""
+    def __init__(self,ratio):
+        self.ratio=ratio
+        super().__init__(f'目标区域发生变化（{ratio:.2%}），已取消旧动作，请重新截图')
+
 def require(ok, why):
     if not ok:
         raise Halt(why)
@@ -41,9 +47,12 @@ class Frame:
         require(0<=a<c<=w and 0<=b<d<=h, '位置超出目标窗口')
         return x+(a+c)//2,y+(b+d)//2
 
-    def check_patch(self, current, box, now, ttl=30):
+    def check_geometry(self, current, now, ttl=30):
         require(0<=now-self.stamp<=ttl, '截图已过期，请重新截图')
         require(current.rect==self.rect, '窗口位置或大小已变，请重新截图')
+
+    def check_patch(self, current, box, now, ttl=30):
+        self.check_geometry(current,now,ttl)
         x,y,w,h=self.rect
         px,py=self.pos(box)
         px-=x
@@ -56,7 +65,8 @@ class Frame:
             p,q=self.rgb[start:end],current.rgb[start:end]
             count+=len(p)
             changed+=sum(abs(i-k)>30 for i,k in zip(p,q))
-        require(changed<=count*.09, '目标区域发生变化，已取消旧动作，请重新截图')
+        if changed>count*.09:
+            raise PatchChanged(changed/count)
 
 def keyword(value):
     require(isinstance(value,str) and 1<=len(value.strip())<=60 and value.isprintable(),

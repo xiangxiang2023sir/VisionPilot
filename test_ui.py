@@ -62,6 +62,60 @@ class DispatchTests(unittest.TestCase):
         desk.capture.assert_called_once()
         sent,failed=[call.args[0] for call in self.app.events.put.call_args_list]
         self.assertIn('已发出一次点击',sent[1])
-        self.assertEqual(failed[0],'fail')
-        self.assertIn('勿重复点击',failed[1])
-        self.assertIn('遮挡',failed[1])
+        self.assertEqual(failed[0],'click_pending')
+        self.app.cancel.is_set.return_value=True
+        self.ui.App.finish(self.app,*failed)
+        self.assertIn('勿重复点击',self.app.status.set.call_args.args[0])
+        self.assertIn('遮挡',self.app.write.call_args.args[0])
+        self.app.reset.assert_called_once()
+
+    def test_cancel_after_click_preview_does_not_erase_click(self):
+        app=self.app
+        app.cancel.is_set.return_value=True
+        self.ui.App.finish(app,'click_preview',(app.frame,{},''))
+        self.assertIn('已点击一次',app.status.set.call_args.args[0])
+        app.reset.assert_called_once()
+        app.root.focus_force.assert_not_called()
+
+    def test_click_preview_clears_player_toggle_point(self):
+        app=self.app
+        app.mode='focus'
+        app.cancel.is_set.return_value=False
+        app.desk.readback_layer=12
+        app.desk.layer_focused=True
+        app.desk.perform.return_value=None
+        app.desk.capture.return_value=app.frame
+        app.frame.rect=(0,0,400,200)
+        self.ui.App.work(app,'focus','',None,app.frame,app.selection)
+        event=app.events.put.call_args.args[0]
+        self.assertEqual(event[0],'click_preview')
+        self.ui.App.finish(app,*event)
+        self.assertIsNone(app.selection)
+        app.desk.perform.assert_called_once()
+        self.assertIn('核对新截图',app.status.set.call_args.args[0])
+
+    def test_pre_click_failure_is_distinct(self):
+        app=self.app
+        app.desk.perform.side_effect=self.ui.Halt('目标点被遮挡')
+        self.ui.App.work(app,'focus','',None,app.frame,app.selection)
+        app.events.put.assert_called_once_with(('fail','目标点被遮挡'))
+        app.desk.capture.assert_not_called()
+
+    def test_focus_transfer_during_click_through_worker(self):
+        from test_hover import POINT,PlayerReplay,draw,scene
+        for front,expected in [(12,'click_preview'),(10,'click_pending')]:
+            with self.subTest(front=front):
+                p=PlayerReplay()
+                app=self.app
+                app.desk=p.d
+                app.events.put.reset_mock()
+                start=scene(draw('pause',204))
+                p.w.grab.side_effect=[start.rgb,start.rgb,scene(draw('play',204)).rgb]
+                p.w.click.side_effect=lambda:setattr(p.w,'foreground',lambda:front)
+                self.ui.App.work(app,'focus','',None,start,POINT)
+                p.w.click.assert_called_once()
+                event=app.events.put.call_args.args[0]
+                self.assertEqual(event[0],expected)
+                self.assertEqual(p.w.grab.call_count,3 if front==12 else 2)
+                if front==10:
+                    self.assertIn('前台 HWND 0xA',event[1])

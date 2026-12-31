@@ -185,10 +185,92 @@ class HoverTests(unittest.TestCase):
                     p.run(self.gray,self.white,self.white)
                 p.w.click.assert_not_called()
 
-    def test_early_tip_is_not_exempt(self):
-        self.player.d.delay.side_effect=lambda seconds:self.player.show_tip()
+    def test_pause_tip_between_patch_change_and_highlight(self):
+        p=self.player
+        original=Frame.check_patch
+        def check(*args):
+            try:
+                original(*args)
+            except PatchChanged:
+                p.show_tip()
+                raise
+        white=draw('pause',255)
+        with patch.object(Frame,'check_patch',check):
+            report=p.run(draw('pause',204),white,white)
+        self.assertIn('Ⅱ',report)
+        self.assertIn('旁侧提示框匹配',report)
+        self.assertEqual(p.w.grab.call_count,3)
+        p.w.click.assert_called_once()
+
+    def test_tip_at_first_hover_requires_stable_glyph(self):
+        for original,first,last,allowed in [
+                (self.gray,self.white,self.white,True),
+                (self.white,self.white,self.white,True),
+                (self.gray,self.white,draw('pause',255),False),
+                (self.gray,draw('pause',255),draw('pause',255),False),
+                (bytes(6480),bytes(6480),bytes(6480),False)]:
+            with self.subTest(expected=allowed):
+                p=PlayerReplay()
+                p.d.delay.side_effect=lambda t:p.show_tip() if t<.3 else None
+                if allowed:
+                    self.assertIn('两帧稳定',p.run(original,first,last))
+                    p.w.click.assert_called_once()
+                else:
+                    with self.assertRaises(Halt):
+                        p.run(original,first,last)
+                    p.w.click.assert_not_called()
+
+    def test_pre_move_tip_still_blocks(self):
+        self.player.show_tip()
         self.blocked(self.gray,self.white,self.white)
-        self.assertEqual(self.player.w.grab.call_count,1)
+        self.player.w.move.assert_not_called()
+
+    def test_early_tip_never_masks_external_cover(self):
+        p=self.player
+        def cover(seconds):
+            p.cover_button()
+            p.show_tip()
+        p.d.delay.side_effect=cover
+        with self.assertRaisesRegex(Halt,'PID 9876'):
+            p.run(self.gray,self.white,self.white)
+        p.w.click.assert_not_called()
+
+    def test_original_layer_can_receive_focus_only_for_readback(self):
+        p=self.player
+        p.d.active=True
+        def handoff():
+            self.assertFalse(p.d.active)
+            p.w.foreground=lambda:p.fixture.LAYER
+        p.w.click.side_effect=handoff
+        p.run(self.gray,self.white,self.white)
+        p.w.grab.side_effect=None
+        p.w.grab.return_value=scene(self.white).rgb
+        self.assertEqual(p.d.capture().rect,RECT)
+        with self.assertRaisesRegex(Halt,'只允许截图'):
+            p.run(self.gray,self.white,self.white)
+        p.w.click.assert_called_once()
+        p.fixture.owners[p.fixture.LAYER]=p.fixture.HOME
+        with self.assertRaisesRegex(Halt,'前台 HWND'):
+            p.d.capture()
+
+    def test_pre_click_layer_focus_still_stops(self):
+        p=self.player
+        def switch():
+            p.w.foreground=lambda:p.fixture.LAYER
+        p.during_review(switch)
+        self.blocked(self.gray,self.white,self.white)
+
+    def test_post_click_unrelated_focus_cannot_trigger_capture_or_retry(self):
+        for front in (None,10,13,14):
+            with self.subTest(front=front):
+                p=PlayerReplay()
+                p.fixture.pids[14]=9876
+                p.run(self.gray,self.gray,self.gray)
+                p.w.foreground=lambda:front
+                with self.assertRaisesRegex(Halt,'前台'):
+                    p.d.capture()
+                self.assertEqual(p.w.grab.call_count,2)
+                p.w.click.assert_called_once()
 
     def test_tip_cannot_hide_icon_change(self):
         self.player.during_review(self.player.show_tip)

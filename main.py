@@ -21,7 +21,7 @@ from trial import open_trial,TrialSteps
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.2.4')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.2.5')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -305,17 +305,17 @@ class App:
                     report=desk.perform(frame,op,area,term,end)
                     clicked=op=='manual_click'
                     if clicked:
-                        log((report or '手动选点')+' · 已发出一次点击，播放状态待核实')
+                        log((report or '手动选点')+' · 已发出一次点击，结果待核实')
                     desk.delay(.55)
                 result=(desk.capture(),{'box_px':area} if mode!='capture' else {},
                         '截图已更新' if mode=='capture' else '已发出手动动作，请检查新截图')
             desk.guard()
-            self.events.put(('result',result))
+            if clicked and desk.layer_focused:
+                log(f'只读复查 · 原播放组件曾接收焦点 HWND 0x{desk.readback_layer:X}')
+            self.events.put(('click_preview' if clicked else 'result',result))
         except Exception as exc:
             reason=str(exc) if isinstance(exc,Halt) else '异常，已停止 · '+type(exc).__name__
-            if clicked:
-                reason='点击已发出，未能完成截图复查，请先核对状态，勿重复点击 · '+reason
-            self.events.put(('fail',reason))
+            self.events.put(('click_pending' if clicked else 'fail',reason))
 
     def poll(self):
         if self.busy:
@@ -323,8 +323,9 @@ class App:
             if self.desk and self.desk.active and not self.cancel.is_set():
                 try:self.desk.guard()
                 except Halt as exc:
-                    self.write(exc)
-                    self.stop()
+                    if self.desk.active:
+                        self.write(exc)
+                        self.stop()
         try:
             while True:
                 kind,data=self.events.get_nowait()
@@ -338,7 +339,21 @@ class App:
         for widget in self.entries:widget.configure(state='normal')
         self.combo.configure(state='readonly')
         if self.cancel.is_set():
-            kind,data='fail','已停止，未继续执行'
+            if kind=='click_preview':
+                kind,data='click_pending','复查已停止'
+            elif kind!='click_pending':
+                kind,data='fail','已停止，未继续执行'
+        if kind=='click_pending':
+            self.status.set('已点击一次 · 结果待确认，勿重复点击')
+            self.write('click_pending · 点击已发出，未能完成截图复查，请先核对状态，勿重复点击 · '+data)
+            self.reset()
+            return
+        if kind=='click_preview':
+            frame,info,_=data
+            self.write('click_preview · 已取得点击后的截图，实际结果待核实')
+            if self.desk.readback_layer:
+                info={}  # A player toggle may now mean the opposite action.
+            kind,data='result',(frame,info,'已点击一次 · 请核对新截图，勿盲目重试')
         if self.mode=='test':
             if kind=='result':
                 if not self.observed['focus'] or self.observed['result']!='三体':

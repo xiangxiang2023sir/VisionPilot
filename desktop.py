@@ -279,6 +279,9 @@ class Desktop:
         self.index=0
         self.pointer=None
         self.active=False
+        self.manual_sent=False
+        self.readback_layer=None
+        self.layer_focused=False
 
     def start(self):
         require(pid(self.hwnd)==self.proc and visible(self.hwnd),'目标已关闭，请重新选择')
@@ -299,8 +302,17 @@ class Desktop:
 
     def guard(self):
         require(not self.cancel.is_set() and not pressed(0x77),'用户停止')
-        require(pid(self.hwnd)==self.proc and foreground()==self.hwnd and
-                not minimized(self.hwnd),'目标失去焦点或已退出，操作停止')
+        require(pid(self.hwnd)==self.proc and not minimized(self.hwnd),'目标已退出或最小化')
+        front=foreground()
+        if front!=self.hwnd:
+            # After a manual click only the exact original layer may take focus.
+            # This Desktop is now read-only. Never reactivate or trust PID alone.
+            if not (self.manual_sent and front and front==self.readback_layer
+                    and player_layer(self.hwnd,front)):
+                detail=(f'前台 HWND 0x{front:X} · PID {pid(front)} · 类名 {window_class(front)}'
+                        if front else '当前无前台窗口')
+                raise Halt('目标失去焦点 · '+detail)
+            self.layer_focused=True
         require(not any(pressed(k) for k in (1,2,4,16,17,18,91,92)),'检测到鼠标按键或修饰键，停止')
         require(self.pointer is None or mouse_position()==self.pointer,'检测到鼠标移动，已交还控制')
 
@@ -325,6 +337,7 @@ class Desktop:
         return Frame(f'F{self.index:03}',rect,data,stamp)
 
     def perform(self,frame,op,box,term,deadline):
+        require(not self.manual_sent,'点击已发出，本次操作只允许截图复查')
         manual=op=='manual_click'
         if manual:
             op='focus'
@@ -349,34 +362,56 @@ class Desktop:
             self.pointer=point
             if op=='move': return
             self.delay(.08)
-            hovered=self.capture()
+            # Bind one candidate identity across the first hover, the pre-highlight
+            # check and the stable sample. Matching a tip never authorizes input.
+            review=HoverReview(point,control) if control and first_hit==control else None
+            hovered=self.capture(review=review) if review else self.capture()
             report=None
+            ratio=None
             try:
                 frame.check_patch(hovered,box,time.monotonic())
             except PatchChanged as change:
                 # Only a selected manual point on the verified player control strip.
                 if not control or first_hit not in (self.hwnd,control):
                     raise
-                def verify_control(review=None):
+                ratio=change.ratio
+            if ratio is not None or (review and review.tip):
+                def verify_control():
                     require(unobstructed(self.hwnd,frame.rect,point,review=review)==control
                             and validate()==first_hit,'播放组件或鼠标落点已改变，取消点击')
                 verify_control()
                 patch=hover.sample(hovered,box)
-                icon=hover.highlight(hover.sample(frame,box),hover.sample(before,box),patch)
-                review=HoverReview(point,control) if first_hit==control else None
+                original,current=hover.sample(frame,box),hover.sample(before,box)
+                if ratio is not None:
+                    icon=hover.highlight(original,current,patch)
+                    delta=f'变化 {ratio:.2%}'
+                else:
+                    # An already highlighted button must still be the same glyph.
+                    hover.stable(original,current)
+                    hover.stable(current,patch)
+                    icon=hover.glyph(patch)[0]
+                    delta='图标保持不变'
                 self.delay(.31)
                 latest=self.capture(review=review)
                 frame.check_geometry(latest,time.monotonic())
                 hover.stable(patch,hover.sample(latest,box))
-                verify_control(review)
-                report=f'悬停复核通过 · {icon} · 变化 {change.ratio:.2%} · 两帧稳定'
+                verify_control()
+                report=f'悬停复核通过 · {icon} · {delta} · 两帧稳定'
                 if review and review.tip:
                     handle,w,h,dx,dy=review.tip
                     report+=f' · 旁侧提示框匹配 0x{handle:X} · {w}×{h} · 相对落点 ({dx},{dy})'
             final_hit=validate()
             if report:
                 require(final_hit==first_hit,'点击前目标窗口发生变化，取消点击')
+            if manual:
+                # The worker guards the readback. The UI poller must not mistake
+                # our SendInput or the resulting focus handoff for user input.
+                self.active=False
             click()
+            if manual:
+                self.manual_sent=True
+                if review and final_hit==control:
+                    self.readback_layer=control
             return report
         elif op=='type':
             keys(term)

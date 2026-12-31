@@ -53,6 +53,35 @@ class DispatchTests(unittest.TestCase):
         self.ui.App.begin(self.app,'capture')
         self.app.start.assert_not_called()
 
+    def test_identify_cancel_never_sends(self):
+        app=self.app
+        app.url.get.return_value='https://example.org/v1/chat/completions'
+        app.name.get.return_value='demo'
+        app.key.get.return_value=''
+        self.ui.messagebox.askokcancel.return_value=False
+        self.ui.App.begin(app,'identify')
+        self.ui.messagebox.askokcancel.assert_called_once()
+        app.start.assert_not_called()
+
+    def test_goal_failure_distinguishes_sent_action(self):
+        app=self.app
+        with patch.object(self.ui.playback,'load',return_value=[96,56]), \
+                patch.object(self.ui.playback,'run',side_effect=self.ui.Halt('读数不清')):
+            for sent,kind in [(False,'fail'),(True,'click_pending')]:
+                app.desk.manual_sent=sent
+                self.ui.App.work(app,'pause','',None,None,None)
+                self.assertEqual(app.events.put.call_args.args[0],(kind,'读数不清'))
+
+    def test_goal_event_only_after_verification(self):
+        app=self.app
+        app.desk.layer_focused=False
+        with patch.object(self.ui.playback,'load',return_value=[96,56]), \
+                patch.object(self.ui.playback,'run',return_value=(app.frame,{},'确认播放')):
+            for sent,kind in [(False,'result'),(True,'playback_verified')]:
+                app.desk.manual_sent=sent
+                self.ui.App.work(app,'play','',None,None,None)
+                self.assertEqual(app.events.put.call_args.args[0][0],kind)
+
     def test_post_click_capture_stop_reports_sent_action(self):
         desk=self.app.desk
         desk.perform.return_value='悬停复核通过'

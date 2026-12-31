@@ -336,9 +336,23 @@ class Desktop:
         self.index+=1
         return Frame(f'F{self.index:03}',rect,data,stamp)
 
+    def check_player(self):
+        self.guard()
+        layers=[]
+        @enum_cb
+        def inspect(other,_):
+            if visible(other) and not cloaked(other) and player_layer(self.hwnd,other):
+                layers.append(other)
+            return 1
+        enum(inspect,0)
+        require('腾讯视频' in window_title(self.hwnd) and len(layers)==1,
+                '请在窗口列表中选择腾讯视频播放主窗口')
+        return layers[0]
+
     def perform(self,frame,op,box,term,deadline):
         require(not self.manual_sent,'点击已发出，本次操作只允许截图复查')
-        manual=op=='manual_click'
+        player=op=='player_click'
+        manual=op=='manual_click' or player
         if manual:
             op='focus'
         require(op in ('focus','submit','dismiss','type','enter','move'),'动作无效')
@@ -356,6 +370,10 @@ class Desktop:
         control=None
         if manual and box[2]-box[0]==box[3]-box[1]==1:
             control=unobstructed(self.hwnd,frame.rect,point)
+        if player:
+            require(control and first_hit==control==self.check_player(),'未命中原播放组件')
+            expected=hover.glyph(hover.sample(frame,box))
+            hover.matching(expected,hover.glyph(hover.sample(before,box)))
         if op in ('focus','submit','dismiss','move'):
             self.pointer=None
             require(move(*point),'鼠标移动失败')
@@ -366,6 +384,8 @@ class Desktop:
             # check and the stable sample. Matching a tip never authorizes input.
             review=HoverReview(point,control) if control and first_hit==control else None
             hovered=self.capture(review=review) if review else self.capture()
+            if player:
+                hover.matching(expected,hover.glyph(hover.sample(hovered,box)))
             report=None
             ratio=None
             try:
@@ -401,7 +421,7 @@ class Desktop:
                     handle,w,h,dx,dy=review.tip
                     report+=f' · 旁侧提示框匹配 0x{handle:X} · {w}×{h} · 相对落点 ({dx},{dy})'
             final_hit=validate()
-            if report:
+            if report or player:
                 require(final_hit==first_hit,'点击前目标窗口发生变化，取消点击')
             if manual:
                 # The worker guards the readback. The UI poller must not mistake

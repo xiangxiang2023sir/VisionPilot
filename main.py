@@ -16,12 +16,13 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from core import Search,Halt,require,keyword
 from vision import Model
+import playback
 from trial import open_trial,TrialSteps
 
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.2.5')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.3.0')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -74,6 +75,12 @@ class App:
         self.button(row,'输入搜索词',lambda:self.begin('type'))
         self.button(row,'回车',lambda:self.begin('enter'))
         self.button(row,'清空预览',self.reset)
+        row=self.row()
+        self.button(row,'AI 识别播放键',lambda:self.begin('identify'))
+        self.button(row,'记住播放键',lambda:self.begin('remember'))
+        self.button(row,'播放',lambda:self.begin('play'),True)
+        self.button(row,'暂停',lambda:self.begin('pause'),True)
+        self.button(row,'忘记播放键',self.forget)
         self.logbox=tk.Text(root,height=5,font=('Microsoft YaHei UI',9),bg='white',fg='#264457',
                             wrap='word',state='disabled',relief='flat',padx=9,pady=5)
         self.logbox.pack(side='bottom',fill='x',padx=12,pady=(0,10))
@@ -234,6 +241,15 @@ class App:
         except Exception as exc:
             self.finish('fail','自测异常 · '+type(exc).__name__)
 
+    def forget(self):
+        if self.busy:return
+        try:
+            playback.profile_path().unlink(missing_ok=True)
+            self.reset()
+            self.write('本机播放键记忆已删除')
+        except (OSError,Halt):
+            self.write('无法删除本机播放键记忆，请检查本机应用数据目录')
+
     def begin(self,mode):
         if self.busy:return
         try:
@@ -242,7 +258,15 @@ class App:
             target=self.windows[i]
             term=keyword(self.term.get()) if mode in ('type','preview','auto') else ''
             model=None
-            if mode in ('preview','auto'):
+            if mode=='identify':
+                model=Model(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())
+                require(self.frame and target==self.result_target,'请先获取并检查播放窗口截图')
+                if not messagebox.askokcancel('仅识别播放键',
+                    f'将当前预览截图发送至 {model.url}，仅建议按钮位置。\n请确认画面没有敏感信息。本次不会点击或保存记忆。'):
+                    return
+            elif mode in ('play','pause'):
+                playback.load()
+            elif mode in ('preview','auto'):
                 model=Model(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())
                 require(self.frame and target==self.result_target,'请先获取并检查目标截图')
                 desc='仅判断一步，不执行动作' if mode=='preview' else '将自动点击、输入和提交搜索，模型可能误点'
@@ -282,12 +306,28 @@ class App:
         try:
             desk.start()
             end=time.monotonic()+90
-            if model:
+            if mode in ('play','pause'):
+                goal=playback.PLAY if mode=='play' else playback.PAUSE
+                result=playback.run(desk,goal,playback.load(),log)
+                clicked=desk.manual_sent
+            elif mode=='remember':
+                desk.check_player()
+                anchor,icon=playback.landmark(frame,area)
+                fresh=desk.capture()
+                frame.check_geometry(fresh,time.monotonic())
+                box,visible=playback.locate(fresh,anchor)
+                require(visible==icon,'图标已改变，请重新截图确认')
+                playback.clock(fresh,box)
+                desk.guard()
+                playback.save(anchor)
+                result=(fresh,{},'已记住播放键 · 可用播放或暂停，无需模型')
+            elif model:
+                request_model=model.identify if mode=='identify' else model
                 def decide(*args):
                     # A late HTTP response can never directly dispatch an action.
                     reply=queue.Queue()
                     def request():
-                        try:reply.put((True,model(*args)))
+                        try:reply.put((True,request_model(*args)))
                         except Exception as error:reply.put((False,error))
                     limit=time.monotonic()+args[-1]
                     threading.Thread(target=request,daemon=True).start()
@@ -298,7 +338,13 @@ class App:
                         except queue.Empty:continue
                         if not ok:raise value
                         return value
-                result=Search(term,log).run(desk,decide,mode=='preview')
+                if mode=='identify':
+                    desk.check_player()
+                    frame.check_geometry(desk.capture(),time.monotonic())
+                    box,icon=playback.suggestion(frame,decide(frame,20))
+                    result=(frame,{'box_px':box},f'候选 {icon} · 请核对选点后点「记住播放键」')
+                else:
+                    result=Search(term,log).run(desk,decide,mode=='preview')
             else:
                 if mode!='capture':
                     op='manual_click' if mode=='focus' else mode
@@ -312,10 +358,14 @@ class App:
             desk.guard()
             if clicked and desk.layer_focused:
                 log(f'只读复查 · 原播放组件曾接收焦点 HWND 0x{desk.readback_layer:X}')
-            self.events.put(('click_preview' if clicked else 'result',result))
+            event='click_preview' if clicked else 'result'
+            if clicked and mode in ('play','pause'):
+                event='playback_verified'
+            self.events.put((event,result))
         except Exception as exc:
             reason=str(exc) if isinstance(exc,Halt) else '异常，已停止 · '+type(exc).__name__
-            self.events.put(('click_pending' if clicked else 'fail',reason))
+            sent=clicked or (mode in ('play','pause') and desk.manual_sent)
+            self.events.put(('click_pending' if sent else 'fail',reason))
 
     def poll(self):
         if self.busy:
@@ -339,15 +389,18 @@ class App:
         for widget in self.entries:widget.configure(state='normal')
         self.combo.configure(state='readonly')
         if self.cancel.is_set():
-            if kind=='click_preview':
+            if kind in ('click_preview','playback_verified'):
                 kind,data='click_pending','复查已停止'
             elif kind!='click_pending':
                 kind,data='fail','已停止，未继续执行'
         if kind=='click_pending':
             self.status.set('已点击一次 · 结果待确认，勿重复点击')
-            self.write('click_pending · 点击已发出，未能完成截图复查，请先核对状态，勿重复点击 · '+data)
+            self.write('click_pending · 点击已发出，未能确认结果，请先核对状态，勿重复点击 · '+data)
             self.reset()
             return
+        if kind=='playback_verified':
+            self.write('playback_verified · 按钮和延时复读均通过')
+            kind='result'
         if kind=='click_preview':
             frame,info,_=data
             self.write('click_preview · 已取得点击后的截图，实际结果待核实')

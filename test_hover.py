@@ -48,7 +48,7 @@ class PlayerReplay:
             return 1
         w.window_rect=dimensions
 
-    def show_tip(self,dx=13,dy=22,width=61,height=38,handle=13):
+    def show_tip(self,dx=13,dy=22,width=61,height=38,handle=13,point=POINT):
         f=self.fixture
         f.classes[handle]='EVO_WidgetWin_0'
         f.owners[handle]=0
@@ -59,7 +59,7 @@ class PlayerReplay:
             if h!=handle:
                 return previous(h,ptr)
             r=C.cast(ptr,C.POINTER(W.RECT)).contents
-            r.left,r.top=POINT[0]+dx,POINT[1]+dy
+            r.left,r.top=point[0]+dx,point[1]+dy
             r.right,r.bottom=r.left+width,r.top+height
             return 1
         self.w.window_rect=dimensions

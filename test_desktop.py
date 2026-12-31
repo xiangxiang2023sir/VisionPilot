@@ -72,3 +72,129 @@ class DesktopTests(unittest.TestCase):
     def test_bad_send(self):
         self.w.send=lambda *a:0
         with self.assertRaises(Halt):self.w.keys('三体')
+
+
+class PlayerWindowTests(unittest.TestCase):
+    """Reproduce the observed two Tencent windows and an untitled render layer."""
+    HOME, PLAYER, LAYER, POPUP = 10, 11, 12, 13
+
+    def setUp(self):
+        w = self.w = load_fake()
+        self.order = [self.LAYER, self.PLAYER, self.HOME]
+        self.classes = {self.LAYER:'ViewsPlayerPluginWnd', self.POPUP:'#32770'}
+        self.owners = {self.LAYER:self.PLAYER, self.POPUP:self.PLAYER}
+        self.pids = {h:4242 for h in (10,11,12,13)}
+        self.titles = {self.HOME:'腾讯视频', self.PLAYER:'腾讯视频'}
+        self.sizes = {self.HOME:(1482,1020), self.PLAYER:(120,75)}
+        self.calls = []
+
+        def enumerate_windows(callback, param):
+            for h in self.order:
+                if not callback(h, param):
+                    return 0
+            return 1
+
+        def get_owner(hwnd, flag):
+            self.calls.append(flag)
+            return self.owners.get(hwnd)
+
+        def text_for(values):
+            def read(hwnd, buf, length):
+                buf.value = values.get(hwnd, '')[:length-1]
+                return len(buf.value)
+            return read
+
+        def size(hwnd, ptr):
+            rect = C.cast(ptr, C.POINTER(W.RECT)).contents
+            rect.right, rect.bottom = self.sizes.get(hwnd, (190,140))
+            return 1
+
+        w.enum = enumerate_windows
+        w.pid = self.pids.get
+        w.get_window = get_owner
+        w.class_of = text_for(self.classes)
+        w.title_of = text_for(self.titles)
+        w.visible = lambda h: True
+        w.cloaked = w.minimized = w.pressed = lambda h: False
+        w.window_rect = w.client = size
+        w.foreground = lambda: self.PLAYER
+        w.box_of = lambda h: (50,20,120,75)
+        w.grab = MagicMock(return_value=shot().rgb)
+        w.ancestor = lambda h,flag: self.LAYER
+        w.at = lambda p: self.LAYER
+        w.move = MagicMock(return_value=True)
+        w.mouse_position = lambda: (99,34)
+        w.click = MagicMock()
+        w.keys = MagicMock()
+        self.d = w.Desktop((self.PLAYER,4242,'腾讯视频'),threading.Event())
+        self.d.delay = lambda t: None
+
+    def test_owned_layer_capture_and_click(self):
+        f=self.d.capture()
+        self.d.perform(f,'focus',FIELD,'',time.monotonic()+5)
+        self.w.click.assert_called_once()
+        self.assertEqual(set(self.calls),{4})
+
+    def test_external_above_or_below_layer_blocks(self):
+        self.pids[self.POPUP]=4400
+        for index in (0,1):
+            self.order=[self.LAYER,self.PLAYER]
+            self.order.insert(index,self.POPUP)
+            with self.assertRaisesRegex(Halt,'PID 4400'):
+                self.d.capture()
+        self.w.grab.assert_not_called()
+
+    def test_owned_dialog_blocks(self):
+        self.order.insert(1,self.POPUP)
+        with self.assertRaisesRegex(Halt,'#32770'):
+            self.d.capture()
+        self.w.grab.assert_not_called()
+
+    def test_owner_or_pid_mismatch_blocks(self):
+        for owner,proc in ((self.HOME,4242),(None,4242),(self.PLAYER,999),(self.PLAYER,0)):
+            self.owners[self.LAYER]=owner
+            self.pids[self.LAYER]=proc
+            with self.subTest(owner=owner,proc=proc), self.assertRaises(Halt):
+                self.d.capture()
+        self.w.grab.assert_not_called()
+
+    def test_unknown_or_similar_class_blocks(self):
+        for name in ('','ViewsPlayerPluginWndExtra','viewsplayerpluginwnd'):
+            self.classes[self.LAYER]=name
+            with self.subTest(name=name),self.assertRaises(Halt):
+                self.d.capture()
+
+    def test_popup_appears_during_grab(self):
+        def show_dialog(rect):
+            self.order.insert(1,self.POPUP)
+            return shot().rgb
+        self.w.grab.side_effect=show_dialog
+        with self.assertRaises(Halt):
+            self.d.capture()
+
+    def test_unrelated_hit_test_blocks(self):
+        self.w.ancestor=lambda h,flag:self.POPUP
+        with self.assertRaises(Halt):
+            self.d.perform(shot(),'focus',FIELD,'',time.monotonic()+5)
+        self.w.click.assert_not_called()
+
+    def test_keyboard_not_extended_to_layer(self):
+        for op in ('type','enter'):
+            with self.assertRaises(Halt):
+                self.d.perform(shot(),op,FIELD,'三体',time.monotonic()+5)
+        self.w.keys.assert_not_called()
+
+    def test_unique_labels_and_untitled_layer(self):
+        with patch.object(self.w.os,'getpid',return_value=1):
+            windows,labels=self.w.listing()
+        self.assertEqual([t[0] for t in windows],[self.PLAYER,self.HOME])
+        self.assertIn('[播放窗口] 0xB · 120×75',labels[0])
+        self.assertIn('[疑似首页] 0xA · 1482×1020',labels[1])
+        self.assertTrue(all('PID 4242' in s for s in labels))
+
+    def test_ambiguous_home_and_unreadable_dimensions(self):
+        self.w.client=lambda h,r:0
+        labels=self.w.window_labels([(h,4242,'腾讯视频') for h in (10,11,14)],{(11,4242)})
+        self.assertEqual(len(set(labels)),3)
+        self.assertFalse(any('首页' in s for s in labels))
+        self.assertTrue(all('尺寸未知' in s for s in labels))

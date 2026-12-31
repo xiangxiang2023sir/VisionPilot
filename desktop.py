@@ -39,6 +39,11 @@ enum=bind(U,'EnumWindows',I,enum_cb,W.LPARAM)
 pid_of=bind(U,'GetWindowThreadProcessId',D,P,C.POINTER(D))
 visible=bind(U,'IsWindowVisible',I,P)
 title_of=bind(U,'GetWindowTextW',I,P,W.LPWSTR,I)
+class_of=bind(U,'GetClassNameW',I,P,W.LPWSTR,I)
+get_window=bind(U,'GetWindow',P,P,W.UINT)
+GW_OWNER=4
+GA_ROOT=2
+PLAYER_CLASS='ViewsPlayerPluginWnd'
 foreground=bind(U,'GetForegroundWindow',P)
 activate=bind(U,'SetForegroundWindow',I,P)
 minimized=bind(U,'IsIconic',I,P)
@@ -76,18 +81,55 @@ def pid(hwnd):
     pid_of(hwnd,C.byref(v))
     return v.value
 
+def window_class(hwnd):
+    buf=C.create_unicode_buffer(256)
+    return buf.value if class_of(hwnd,buf,len(buf)) else ''
+
+def player_layer(hwnd,other):
+    """Only the exact render layer directly owned by this player can pass."""
+    if not hwnd or not other or hwnd==other or window_class(other)!=PLAYER_CLASS:
+        return False
+    proc=pid(hwnd)
+    return bool(proc and pid(other)==proc and get_window(other,GW_OWNER)==hwnd)
+
 def listing():
+    """Return selectable window tuples and their unique, aligned display labels."""
     items=[]
+    players=set()
     @enum_cb
     def collect(hwnd,_):
         if visible(hwnd) and not cloaked(hwnd):
             proc=pid(hwnd)
+            if proc and proc!=os.getpid() and window_class(hwnd)==PLAYER_CLASS:
+                owner=get_window(hwnd,GW_OWNER)
+                if player_layer(owner,hwnd):
+                    players.add((owner,proc))
+                    return 1  # Select the player, never its render layer.
             name=C.create_unicode_buffer(512)
             if proc and proc!=os.getpid() and title_of(hwnd,name,512):
                 items.append((hwnd,proc,name.value))
         return 1
     enum(collect,0)
-    return items
+    return items,window_labels(items,players)
+
+def window_labels(items,players):
+    labels=[]
+    tencent_players={p for h,p,t in items if (h,p) in players and '腾讯视频' in t}
+    candidates=[(h,p) for h,p,t in items if t.strip()=='腾讯视频'
+                and (h,p) not in players and p in tencent_players
+                and not get_window(h,GW_OWNER)]
+    for hwnd,proc,title in items:
+        r=W.RECT()
+        size='尺寸未知'
+        if client(hwnd,C.byref(r)) and r.right>0 and r.bottom>0:
+            size=f'{r.right}×{r.bottom}'
+        role=''
+        if (hwnd,proc) in players:
+            role='[播放窗口] '
+        elif (hwnd,proc) in candidates and sum(p==proc for _,p in candidates)==1:
+            role='[疑似首页] '
+        labels.append(f'{role}0x{hwnd:X} · {size} · {title[:48]} · PID {proc}')
+    return labels
 
 def box_of(hwnd):
     r,p=W.RECT(),W.POINT()
@@ -101,6 +143,7 @@ def box_of(hwnd):
 def unobstructed(hwnd,rect):
     x,y,w,h=rect
     found=[]
+    blockers=[]
     @enum_cb
     def check(other,_):
         if other==hwnd:
@@ -110,10 +153,17 @@ def unobstructed(hwnd,rect):
         if (visible(other) and not minimized(other) and not cloaked(other)
                 and window_rect(other,C.byref(r)) and r.right>r.left and r.bottom>r.top
                 and r.left<x+w and r.right>x and r.top<y+h and r.bottom>y):
+            if player_layer(hwnd,other):
+                return 1  # Keep checking for other windows above the player.
+            blockers.append(other)
             return 0
         return 1
     enum(check,0)
-    require(found,'目标窗口可能被遮挡，请关闭浮窗、菜单或通知后重试')
+    if blockers:
+        other=blockers[0]
+        raise Halt(f'目标窗口可能被遮挡 · HWND 0x{other:X} · PID {pid(other)} · '
+                   f'类名 {window_class(other) or "未知"}')
+    require(found,'未能确认目标窗口的遮挡状态，请刷新窗口后重试')
 
 def grab(rect):
     x,y,w,h=rect
@@ -221,7 +271,9 @@ class Desktop:
         def validate():
             self.guard()
             require(time.monotonic()<deadline and box_of(self.hwnd)==frame.rect,'操作超时或窗口已移动')
-            require(ancestor(at(W.POINT(*point)),2)==self.hwnd,'目标点已被其他窗口遮挡')
+            hit=ancestor(at(W.POINT(*point)),GA_ROOT)
+            require(hit==self.hwnd or (op in ('move','focus','submit','dismiss') and
+                    player_layer(self.hwnd,hit)), '目标点已被其他窗口遮挡')
         frame.check_patch(self.capture(),box,time.monotonic())
         validate()
         if op in ('focus','submit','dismiss','move'):

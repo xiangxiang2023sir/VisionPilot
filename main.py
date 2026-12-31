@@ -21,7 +21,7 @@ from trial import open_trial
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.2')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.2.1')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -118,13 +118,14 @@ class App:
     def refresh(self):
         if self.busy:return
         self.reset()
-        self.windows=win.listing()
+        self.windows,labels=win.listing()
         self.combo.set('')
-        self.combo['values']=[f'{title[:65]}   ·   PID {pid}' for _,pid,title in self.windows]
-        for i,t in enumerate(self.windows):
-            if '腾讯视频' in t[2]:
-                self.combo.current(i)
-                break
+        self.combo['values']=labels
+        matches=[i for i,t in enumerate(self.windows) if '腾讯视频' in t[2]]
+        if len(matches)==1:
+            self.combo.current(matches[0])
+        elif len(matches)>1:
+            self.write('检测到多个腾讯视频窗口，请按标记、句柄和客户区尺寸选择。')
 
     def launch(self):
         path=filedialog.askopenfilename(title='选择已安装且信任的程序',filetypes=[('应用程序','*.exe')])
@@ -205,7 +206,7 @@ class App:
             i=self.combo.current()
             require(0<=i<len(self.windows),'请打开并选择目标窗口')
             target=self.windows[i]
-            term=keyword(self.term.get())
+            term=keyword(self.term.get()) if mode in ('type','preview','auto') else ''
             model=None
             if mode in ('preview','auto'):
                 model=Model(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())

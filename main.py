@@ -6,6 +6,8 @@ import threading
 import time
 import queue
 import math
+import json
+from dataclasses import asdict
 from pathlib import Path
 
 if sys.platform!='win32':
@@ -17,12 +19,15 @@ from tkinter import ttk,filedialog,messagebox
 from core import Search,Halt,require,keyword
 from vision import Model
 import playback
+import engine
+import profile_ui
+from windows_port import WindowsPort,anchor_config
 from trial import open_trial,TrialSteps
 
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.3.0')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.4.0')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -61,6 +66,7 @@ class App:
         self.combo.pack(side='left',fill='x',expand=True,padx=4)
         self.combo.bind('<<ComboboxSelected>>',lambda e:self.reset())
         self.button(row,'获取截图',lambda:self.begin('capture'))
+        self.button(row,'配置流程…',lambda:profile_ui.open_panel(self),True)
         row=self.row()
         ttk.Label(row,text='搜索词').pack(side='left')
         text=ttk.Entry(row,textvariable=self.term,width=11)
@@ -187,6 +193,11 @@ class App:
         self.selection=(x,y,x+1,y+1)
         self.draw()
         self.write(f'选中窗口坐标 ({x}, {y})，尚未点击。')
+        try:
+            locator=anchor_config(win,self.result_target[0],self.frame,self.selection)
+            self.write('locator · '+json.dumps(locator,separators=(',',':')))
+        except (Halt,AttributeError):
+            self.write('无法确认当前布局，未生成坐标参数')
 
     def test(self):
         if self.busy:return
@@ -303,9 +314,18 @@ class App:
         desk=self.desk
         def log(line):self.events.put(('log',line))
         clicked=False
+        port=None
         try:
             desk.start()
             end=time.monotonic()+90
+            if mode=='profile':
+                # The worker guards each input and every wait. Avoid racing the
+                # UI's mouse-button polling with native input dispatch.
+                desk.active=False
+                port=WindowsPort(win,desk)
+                outcome=engine.run(model,port,log)
+                self.events.put(('profile',(outcome,port.frame)))
+                return
             if mode in ('play','pause'):
                 goal=playback.PLAY if mode=='play' else playback.PAUSE
                 result=playback.run(desk,goal,playback.load(),log)
@@ -364,6 +384,13 @@ class App:
             self.events.put((event,result))
         except Exception as exc:
             reason=str(exc) if isinstance(exc,Halt) else '异常，已停止 · '+type(exc).__name__
+            if mode=='profile':
+                sent=bool(port and port.sent)
+                state='PENDING' if sent else ('STOPPED' if self.cancel.is_set() else 'FAILED')
+                result=engine.Result(state,0,'CHECK_PAGE','',sent,False,0,
+                                     'E3002' if sent else 'E1002',reason)
+                self.events.put(('profile',(result,None)))
+                return
             sent=clicked or (mode in ('play','pause') and desk.manual_sent)
             self.events.put(('click_pending' if sent else 'fail',reason))
 
@@ -388,6 +415,19 @@ class App:
         self.busy=False
         for widget in self.entries:widget.configure(state='normal')
         self.combo.configure(state='readonly')
+        if kind=='profile':
+            outcome,frame=data
+            self.reset()
+            self.write(json.dumps(asdict(outcome),ensure_ascii=False))
+            self.status.set(outcome.status+' · '+outcome.message)
+            if outcome.status in ('READY','SUCCESS','ALREADY_DONE'):
+                if frame:
+                    self.frame=frame
+                    self.photo=tk.PhotoImage(data=frame.png(),format='png')
+                    self.result_target=self.target
+                    self.draw()
+                self.root.lift()
+            return
         if self.cancel.is_set():
             if kind in ('click_preview','playback_verified'):
                 kind,data='click_pending','复查已停止'

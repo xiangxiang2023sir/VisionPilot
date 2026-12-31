@@ -1,0 +1,12 @@
+{
+  "W001": {
+    "name":"空白文档写入并核对",
+    "page":"P001",
+    "parameters":{"text":"string"},
+    "goal":{"target":"C001","equals":"${text}"},
+    "steps":[
+      {"step":10,"action":"CALL","target":"F001"},
+      {"step":20,"action":"READ_TEXT","target":"C001","equals":"${text}"}
+    ]
+  }
+}

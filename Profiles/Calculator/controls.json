@@ -1,0 +1,7 @@
+{
+  "C001": {"name":"数字 1","page_id":"P001","type":"button","locator":{"method":"uia","id":"num1Button"}},
+  "C002": {"name":"加号","page_id":"P001","type":"button","locator":{"method":"uia","id":"plusButton"}},
+  "C003": {"name":"数字 2","page_id":"P001","type":"button","locator":{"method":"uia","id":"num2Button"}},
+  "C004": {"name":"等号","page_id":"P001","type":"button","locator":{"method":"uia","id":"equalButton"}},
+  "C005": {"name":"数字显示区","page_id":"P001","type":"text","locator":{"method":"uia","id":"CalculatorResults","format":"integer"}}
+}

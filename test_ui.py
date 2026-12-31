@@ -31,6 +31,39 @@ class DispatchTests(unittest.TestCase):
                                                        self.app.frame,self.app.selection)
         self.app.term.get.assert_not_called()
 
+    def test_profile_worker_preserves_pending_after_cancel(self):
+        import profiles
+        plan=profiles.load(profiles.ROOT/'Notepad').compile('W001','test')
+        app=self.app
+        with patch.object(self.ui,'WindowsPort') as port:
+            adapter=port.return_value
+            adapter.frame=None
+            adapter.sent=False
+            adapter.read.side_effect=['','']
+            def partial(*args):
+                adapter.sent=True
+                raise self.ui.Halt('输入后停止')
+            adapter.dispatch.side_effect=partial
+            self.ui.App.work(app,'profile','',plan,None,None)
+            adapter.dispatch.assert_called_once()
+        event=app.events.put.call_args.args[0]
+        self.assertEqual(event[0],'profile')
+        app.cancel.is_set.return_value=True
+        self.ui.App.finish(app,*event)
+        self.assertIn('PENDING',app.status.set.call_args.args[0])
+        app.reset.assert_called_once()
+        app.root.lift.assert_not_called()
+
+    def test_profile_activation_failure_is_structured(self):
+        app=self.app
+        app.desk.start.side_effect=self.ui.Halt('激活失败')
+        app.cancel.is_set.return_value=False
+        self.ui.App.work(app,'profile','',None,None,None)
+        event=app.events.put.call_args.args[0]
+        self.assertEqual(event[0],'profile')
+        self.assertFalse(event[1][0].executed)
+        self.assertEqual(event[1][0].status,'FAILED')
+
     def test_empty_term_refused_for_search_actions(self):
         for mode in ('type','preview','auto'):
             with self.subTest(mode=mode):

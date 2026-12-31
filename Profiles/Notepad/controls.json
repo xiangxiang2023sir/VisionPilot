@@ -1,0 +1,8 @@
+{
+  "C001": {
+    "name":"当前文档编辑区",
+    "page_id":"P001",
+    "type":"input",
+    "locator":{"method":"focused_editor","classes":["Edit","RichEditD2DPT","RichEdit50W"]}
+  }
+}

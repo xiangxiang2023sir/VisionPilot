@@ -1,0 +1,7 @@
+{
+  "P001": {
+    "name": "标准计算器",
+    "classes": ["ApplicationFrameWindow", "Windows.UI.Core.CoreWindow", "WinUIDesktopWin32WindowClass"],
+    "titles": ["计算器", "Calculator"]
+  }
+}

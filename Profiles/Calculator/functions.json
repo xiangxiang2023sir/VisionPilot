@@ -1,0 +1,22 @@
+{
+  "F001": {
+    "name":"清除当前运算并确认归零",
+    "page":"P001",
+    "steps":[
+      {"step":10,"action":"PRESS","key":"ESC"},
+      {"step":20,"action":"READ_TEXT","target":"C005","equals":"0"}
+    ]
+  },
+  "F002": {
+    "name":"点击 1 + 2 =",
+    "page":"P001",
+    "steps":[
+      {"step":10,"action":"CLICK","target":"C001"},
+      {"step":20,"action":"READ_TEXT","target":"C005","equals":"1"},
+      {"step":30,"action":"CLICK","target":"C002"},
+      {"step":40,"action":"CLICK","target":"C003"},
+      {"step":50,"action":"READ_TEXT","target":"C005","equals":"2"},
+      {"step":60,"action":"CLICK","target":"C004"}
+    ]
+  }
+}

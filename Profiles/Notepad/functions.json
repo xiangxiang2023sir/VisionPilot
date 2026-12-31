@@ -1,0 +1,7 @@
+{
+  "F001": {
+    "name":"向空白文档输入指定文本",
+    "page":"P001",
+    "steps":[{"step":10,"action":"INPUT","target":"C001","value":"${text}"}]
+  }
+}

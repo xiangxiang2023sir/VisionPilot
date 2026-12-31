@@ -148,7 +148,35 @@ def box_of(hwnd):
     require(w*h<=9000000,'窗口过大，请缩小后重试')
     return p.x,p.y,w,h
 
-def unobstructed(hwnd,rect,control_point=None):
+class HoverReview:
+    """One manual highlight check. Never reused for a subsequent action or preview."""
+    def __init__(self,point,layer):
+        self.point=point
+        self.layer=layer
+        self.tip=None
+
+    def allows(self,hwnd,other,r):
+        # Tencent 11.196 at 150%: two-character tip 61x38 at cursor + (13,22).
+        # Match in physical screen pixels with at most two pixels of rounding.
+        cx,cy=self.point
+        dx,dy=r.left-cx,r.top-cy
+        width,height=r.right-r.left,r.bottom-r.top
+        if not (abs(dx-13)<=2 and abs(dy-22)<=2 and
+                abs(width-61)<=2 and abs(height-38)<=2 and
+                r.top>=cy+hover.HEIGHT//2):
+            return False
+        proc=pid(hwnd)
+        if not (proc and pid(other)==proc and window_class(other)==PLAYER_CLASS
+                and not get_window(other,GW_OWNER) and not window_title(other)):
+            return False
+        candidate=(other,width,height,dx,dy)
+        if self.tip is None:
+            self.tip=candidate
+        return self.tip==candidate
+
+def unobstructed(hwnd,rect,control_point=None,*,review=None):
+    if review:
+        control_point=review.point
     x,y,w,h=rect
     found=[]
     blockers=[]
@@ -169,15 +197,27 @@ def unobstructed(hwnd,rect,control_point=None):
                             r.bottom-(r.bottom-r.top)*.25<=cy<r.bottom):
                         layers.append(other)
                 return 1  # Keep checking for other windows above the player.
-            blockers.append(other)
+            if review and review.allows(hwnd,other,r):
+                return 1  # A tip never clears any other window in the Z order.
+            blockers.append((other,r))
             return 0
         return 1
     enum(check,0)
     if blockers:
-        other=blockers[0]
+        other,r=blockers[0]
+        details=f' · {r.right-r.left}×{r.bottom-r.top}'
+        if control_point:
+            details+=f' · 相对落点 ({r.left-control_point[0]},{r.top-control_point[1]})'
+        if review and pid(other)==pid(hwnd):
+            details+=f' · 所有者 0x{get_window(other,GW_OWNER) or 0:X}'
+            details+=' · 有标题' if window_title(other) else ' · 无标题'
         raise Halt(f'目标窗口可能被遮挡 · HWND 0x{other:X} · PID {pid(other)} · '
-                   f'类名 {window_class(other) or "未知"}')
+                   f'类名 {window_class(other) or "未知"}{details}')
     require(found,'未能确认目标窗口的遮挡状态，请刷新窗口后重试')
+    if review:
+        require(layers==[review.layer] and
+                ancestor(at(W.POINT(*review.point)),GA_ROOT)==review.layer,
+                '悬停时未命中原播放组件，取消点击')
     return layers[0] if len(layers)==1 else None
 
 def grab(rect):
@@ -272,15 +312,15 @@ class Desktop:
             if remain<=0: return
             self.cancel.wait(min(.04,remain))
 
-    def capture(self):
+    def capture(self,*,review=None):
         self.guard()
         rect=box_of(self.hwnd)
-        unobstructed(self.hwnd,rect)
+        unobstructed(self.hwnd,rect,review=review)
         stamp=time.monotonic()
         data=grab(rect)
         self.guard()
         require(rect==box_of(self.hwnd),'截图时窗口已移动')
-        unobstructed(self.hwnd,rect)
+        unobstructed(self.hwnd,rect,review=review)
         self.index+=1
         return Frame(f'F{self.index:03}',rect,data,stamp)
 
@@ -317,18 +357,22 @@ class Desktop:
                 # Only a selected manual point on the verified player control strip.
                 if not control or first_hit not in (self.hwnd,control):
                     raise
-                def verify_control():
-                    require(unobstructed(self.hwnd,frame.rect,point)==control
+                def verify_control(review=None):
+                    require(unobstructed(self.hwnd,frame.rect,point,review=review)==control
                             and validate()==first_hit,'播放组件或鼠标落点已改变，取消点击')
                 verify_control()
                 patch=hover.sample(hovered,box)
                 icon=hover.highlight(hover.sample(frame,box),hover.sample(before,box),patch)
+                review=HoverReview(point,control) if first_hit==control else None
                 self.delay(.31)
-                latest=self.capture()
+                latest=self.capture(review=review)
                 frame.check_geometry(latest,time.monotonic())
                 hover.stable(patch,hover.sample(latest,box))
-                verify_control()
+                verify_control(review)
                 report=f'悬停复核通过 · {icon} · 变化 {change.ratio:.2%} · 两帧稳定'
+                if review and review.tip:
+                    handle,w,h,dx,dy=review.tip
+                    report+=f' · 旁侧提示框匹配 0x{handle:X} · {w}×{h} · 相对落点 ({dx},{dy})'
             final_hit=validate()
             if report:
                 require(final_hit==first_hit,'点击前目标窗口发生变化，取消点击')

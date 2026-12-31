@@ -52,3 +52,16 @@ class DispatchTests(unittest.TestCase):
         self.app.combo.current.return_value=-1
         self.ui.App.begin(self.app,'capture')
         self.app.start.assert_not_called()
+
+    def test_post_click_capture_stop_reports_sent_action(self):
+        desk=self.app.desk
+        desk.perform.return_value='悬停复核通过'
+        desk.capture.side_effect=self.ui.Halt('目标窗口可能被遮挡')
+        self.ui.App.work(self.app,'focus','',None,self.app.frame,self.app.selection)
+        desk.perform.assert_called_once()
+        desk.capture.assert_called_once()
+        sent,failed=[call.args[0] for call in self.app.events.put.call_args_list]
+        self.assertIn('已发出一次点击',sent[1])
+        self.assertEqual(failed[0],'fail')
+        self.assertIn('勿重复点击',failed[1])
+        self.assertIn('遮挡',failed[1])

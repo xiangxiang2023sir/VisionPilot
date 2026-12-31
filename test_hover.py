@@ -3,7 +3,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from core import Frame, Halt, PatchChanged
 import test_desktop
 
@@ -47,6 +47,32 @@ class PlayerReplay:
             rect.right,rect.bottom=400,200
             return 1
         w.window_rect=dimensions
+
+    def show_tip(self,dx=13,dy=22,width=61,height=38,handle=13):
+        f=self.fixture
+        f.classes[handle]='EVO_WidgetWin_0'
+        f.owners[handle]=0
+        f.pids[handle]=f.pids[f.PLAYER]
+        f.order.insert(0,handle)
+        previous=self.w.window_rect
+        def dimensions(h,ptr):
+            if h!=handle:
+                return previous(h,ptr)
+            r=C.cast(ptr,C.POINTER(W.RECT)).contents
+            r.left,r.top=POINT[0]+dx,POINT[1]+dy
+            r.right,r.bottom=r.left+width,r.top+height
+            return 1
+        self.w.window_rect=dimensions
+
+    def during_review(self,callback):
+        self.d.delay.side_effect=lambda seconds: callback() if seconds>.3 else None
+
+    def cover_button(self):
+        f=self.fixture
+        f.pids[14]=9876
+        f.classes[14]='Static'
+        f.order.insert(0,14)
+        self.w.ancestor=lambda h,flag:14
 
     def run(self,before,first,last,op='manual_click',current=None,box=POINT):
         start=scene(before)
@@ -111,6 +137,114 @@ class HoverTests(unittest.TestCase):
         with self.assertRaisesRegex(Halt,'PID 9876'):
             self.player.run(self.gray,self.white,self.white)
         self.player.w.click.assert_not_called()
+
+    def test_side_tip_play_and_pause_only_during_review(self):
+        for kind in ('play','pause'):
+            with self.subTest(kind=kind):
+                p=PlayerReplay()
+                p.during_review(p.show_tip)
+                white=draw(kind,255)
+                report=p.run(draw(kind,204),white,white)
+                self.assertIn('旁侧提示框匹配',report)
+                p.w.click.assert_called_once()
+                self.assertEqual(p.w.grab.call_count,3)
+                with self.assertRaisesRegex(Halt,'遮挡'):
+                    p.d.capture()
+
+    def test_external_over_button_behind_tip(self):
+        p=self.player
+        def cover():
+            p.cover_button()
+            p.show_tip()
+        p.during_review(cover)
+        with self.assertRaisesRegex(Halt,'PID 9876'):
+            p.run(self.gray,self.white,self.white)
+        p.w.click.assert_not_called()
+        self.assertEqual(p.w.grab.call_count,2)
+
+    def test_tip_lookalikes_blocked(self):
+        for field,value in [('pids',9000),('classes','Static'),('titles','确认'),
+                            ('owners',11)]:
+            with self.subTest(field=field):
+                p=PlayerReplay()
+                def popup():
+                    p.show_tip()
+                    getattr(p.fixture,field)[p.fixture.POPUP]=value
+                p.during_review(popup)
+                with self.assertRaisesRegex(Halt,'遮挡'):
+                    p.run(self.gray,self.white,self.white)
+                p.w.click.assert_not_called()
+
+    def test_tip_geometry_must_match_and_not_touch_patch(self):
+        for dims in [dict(dy=17),dict(dx=-5,dy=-4),dict(dx=60),
+                     dict(width=95),dict(height=65)]:
+            with self.subTest(**dims):
+                p=PlayerReplay()
+                p.during_review(lambda:p.show_tip(**dims))
+                with self.assertRaisesRegex(Halt,'相对落点'):
+                    p.run(self.gray,self.white,self.white)
+                p.w.click.assert_not_called()
+
+    def test_early_tip_is_not_exempt(self):
+        self.player.d.delay.side_effect=lambda seconds:self.player.show_tip()
+        self.blocked(self.gray,self.white,self.white)
+        self.assertEqual(self.player.w.grab.call_count,1)
+
+    def test_tip_cannot_hide_icon_change(self):
+        self.player.during_review(self.player.show_tip)
+        with self.assertRaisesRegex(Halt,'图标'):
+            self.player.run(self.gray,self.white,draw('pause',255))
+        self.player.w.click.assert_not_called()
+
+    def test_tip_cannot_hide_changed_hit(self):
+        p=self.player
+        def popup():
+            p.show_tip()
+            p.w.ancestor=lambda h,flag:p.fixture.PLAYER
+        p.during_review(popup)
+        self.blocked(self.gray,self.white,self.white)
+
+    def test_tip_not_allowed_on_parent_hit(self):
+        p=self.player
+        p.w.ancestor=lambda h,flag:p.fixture.PLAYER
+        p.during_review(p.show_tip)
+        self.blocked(self.gray,self.white,self.white)
+
+    def test_two_matching_tips_rejected(self):
+        p=self.player
+        def two_tips():
+            p.show_tip()
+            p.show_tip(handle=14)
+        p.during_review(two_tips)
+        self.blocked(self.gray,self.white,self.white)
+
+    def test_late_popup_after_stable_grab(self):
+        p=self.player
+        original=p.w.grab
+        def grab(rect):
+            result=original(rect)
+            p.fixture.pids[14]=9876
+            p.fixture.order.insert(1,14)
+            return result
+        def hook():
+            p.show_tip()
+            p.w.grab=grab
+        p.during_review(hook)
+        with self.assertRaisesRegex(Halt,'PID 9876'):
+            p.run(self.gray,self.white,self.white)
+        p.w.click.assert_not_called()
+
+    def test_tip_replaced_after_stability_check(self):
+        p=self.player
+        p.during_review(p.show_tip)
+        stable=p.w.hover.stable
+        def replace(first,last):
+            stable(first,last)
+            p.fixture.order.remove(p.fixture.POPUP)
+            p.show_tip(handle=14)
+        with patch.object(p.w.hover,'stable',side_effect=replace) as check:
+            self.blocked(self.gray,self.white,self.white)
+            check.assert_called_once()
 
     def test_no_fallback_for_ai_or_search(self):
         self.blocked(self.gray,self.white,self.white,op='focus')

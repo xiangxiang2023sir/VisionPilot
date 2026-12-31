@@ -21,7 +21,7 @@ from trial import open_trial,TrialSteps
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.2.3')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.2.4')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -278,6 +278,7 @@ class App:
     def work(self,mode,term,model,frame,area):
         desk=self.desk
         def log(line):self.events.put(('log',line))
+        clicked=False
         try:
             desk.start()
             end=time.monotonic()+90
@@ -302,15 +303,19 @@ class App:
                 if mode!='capture':
                     op='manual_click' if mode=='focus' else mode
                     report=desk.perform(frame,op,area,term,end)
-                    if report:
-                        log(report+' · 已发出一次点击，播放状态待核实')
+                    clicked=op=='manual_click'
+                    if clicked:
+                        log((report or '手动选点')+' · 已发出一次点击，播放状态待核实')
                     desk.delay(.55)
                 result=(desk.capture(),{'box_px':area} if mode!='capture' else {},
                         '截图已更新' if mode=='capture' else '已发出手动动作，请检查新截图')
             desk.guard()
             self.events.put(('result',result))
-        except Halt as exc:self.events.put(('fail',str(exc)))
-        except Exception as exc:self.events.put(('fail','异常，已停止 · '+type(exc).__name__))
+        except Exception as exc:
+            reason=str(exc) if isinstance(exc,Halt) else '异常，已停止 · '+type(exc).__name__
+            if clicked:
+                reason='点击已发出，未能完成截图复查，请先核对状态，勿重复点击 · '+reason
+            self.events.put(('fail',reason))
 
     def poll(self):
         if self.busy:

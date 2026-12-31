@@ -43,7 +43,8 @@ class_of=bind(U,'GetClassNameW',I,P,W.LPWSTR,I)
 get_window=bind(U,'GetWindow',P,P,W.UINT)
 GW_OWNER=4
 GA_ROOT=2
-PLAYER_CLASS='ViewsPlayerPluginWnd'
+PLAYER_TITLE='ViewsPlayerPluginWnd'
+PLAYER_CLASS='EVO_WidgetWin_0'
 foreground=bind(U,'GetForegroundWindow',P)
 activate=bind(U,'SetForegroundWindow',I,P)
 minimized=bind(U,'IsIconic',I,P)
@@ -85,12 +86,17 @@ def window_class(hwnd):
     buf=C.create_unicode_buffer(256)
     return buf.value if class_of(hwnd,buf,len(buf)) else ''
 
+def window_title(hwnd):
+    buf=C.create_unicode_buffer(512)
+    return buf.value if title_of(hwnd,buf,len(buf)) else ''
+
 def player_layer(hwnd,other):
     """Only the exact render layer directly owned by this player can pass."""
     if not hwnd or not other or hwnd==other or window_class(other)!=PLAYER_CLASS:
         return False
     proc=pid(hwnd)
-    return bool(proc and pid(other)==proc and get_window(other,GW_OWNER)==hwnd)
+    return bool(proc and pid(other)==proc and get_window(other,GW_OWNER)==hwnd
+                and window_title(other)==PLAYER_TITLE)
 
 def listing():
     """Return selectable window tuples and their unique, aligned display labels."""
@@ -100,14 +106,16 @@ def listing():
     def collect(hwnd,_):
         if visible(hwnd) and not cloaked(hwnd):
             proc=pid(hwnd)
-            if proc and proc!=os.getpid() and window_class(hwnd)==PLAYER_CLASS:
+            if not proc or proc==os.getpid():
+                return 1
+            title=window_title(hwnd)
+            if title==PLAYER_TITLE:
                 owner=get_window(hwnd,GW_OWNER)
                 if player_layer(owner,hwnd):
                     players.add((owner,proc))
                     return 1  # Select the player, never its render layer.
-            name=C.create_unicode_buffer(512)
-            if proc and proc!=os.getpid() and title_of(hwnd,name,512):
-                items.append((hwnd,proc,name.value))
+            if title:
+                items.append((hwnd,proc,title))
         return 1
     enum(collect,0)
     return items,window_labels(items,players)
@@ -116,8 +124,7 @@ def window_labels(items,players):
     labels=[]
     tencent_players={p for h,p,t in items if (h,p) in players and '腾讯视频' in t}
     candidates=[(h,p) for h,p,t in items if t.strip()=='腾讯视频'
-                and (h,p) not in players and p in tencent_players
-                and not get_window(h,GW_OWNER)]
+                and (h,p) not in players and p in tencent_players]
     for hwnd,proc,title in items:
         r=W.RECT()
         size='尺寸未知'
@@ -233,10 +240,14 @@ class Desktop:
         for _ in range(25):
             if foreground()==self.hwnd: break
             if self.cancel.wait(.04): raise Halt('已停止')
+        self.arm()
+        self.delay(.4)
+
+    def arm(self):
         require(foreground()==self.hwnd,'未能激活目标窗口，请手动打开后重试')
         self.pointer=mouse_position()
         self.active=True
-        self.delay(.4)
+        self.guard()
 
     def guard(self):
         require(not self.cancel.is_set() and not pressed(0x77),'用户停止')

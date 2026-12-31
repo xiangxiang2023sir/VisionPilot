@@ -16,12 +16,12 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from core import Search,Halt,require,keyword
 from vision import Model
-from trial import open_trial
+from trial import open_trial,TrialSteps
 
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.2.1')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.2.2')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -184,21 +184,55 @@ class App:
     def test(self):
         if self.busy:return
         self.reset()
+        self.prepare('test')
+        self.desk=None
         try:
-            self.setup_trial()
+            self.trial,entry,self.observed=open_trial(self.root)
+            self.steps=TrialSteps(entry,self.observed,self.write)
+            self.trial_deadline=time.monotonic()+4
+            self.root.after(40,self.trial_tick)
         except (Halt,tk.TclError) as exc:
-            self.write('无法打开练习窗口 · '+str(exc))
-            if self.trial and self.trial.winfo_exists():self.trial.destroy()
+            self.finish('fail','无法打开练习窗口 · '+str(exc))
 
-    def setup_trial(self):
-        self.trial,entry,self.observed=open_trial(self.root)
-        self.trial.update_idletasks()
-        hwnd=win.ancestor(self.trial.winfo_id(),2)
-        target=(hwnd,os.getpid(),'本地输入测试')
-        rect=win.box_of(hwnd)
-        x,y=entry.winfo_rootx()-rect[0],entry.winfo_rooty()-rect[1]
-        area=(x,y,x+entry.winfo_width(),y+entry.winfo_height())
-        self.start('test',target,'三体',None,None,area)
+    def trial_tick(self):
+        # Let Tk dispatch Map, Configure, Button, Focus and Key events between steps.
+        try:
+            now=time.monotonic()
+            steps=self.steps
+            require(not self.cancel.is_set() and not win.pressed(0x77),'用户停止')
+            require(self.trial.winfo_exists(),'练习窗口已关闭')
+            if now>=self.trial_deadline:
+                detail=steps.stage
+                if steps.stage=='焦点确认':
+                    detail+=' · '+('收到点击但焦点未就绪' if steps.observed['focus'] else '输入框未收到点击')
+                raise Halt(f'本地自测超时 · {detail}')
+            if steps.stage=='布局':
+                if self.trial.winfo_viewable() and self.trial.winfo_width()>1 and self.trial.winfo_height()>1:
+                    hwnd=win.ancestor(self.trial.winfo_id(),win.GA_ROOT)
+                    if hwnd and steps.stable(win.box_of(hwnd)):
+                        self.target=(hwnd,os.getpid(),'本地输入测试')
+                        self.desk=win.Desktop(self.target,self.cancel)
+                        self.trial.lift()
+                        win.activate(hwnd)
+                        steps.stage='激活'
+                        self.trial_deadline=now+2
+                        self.write(f'本地测试 · 客户区与输入框 {steps.geometry}')
+            elif steps.stage=='激活':
+                if win.foreground()==self.target[0]:
+                    self.desk.arm()
+                    steps.stage='点击'
+                    steps.ready_at=now+.3
+                    self.trial_deadline=now+6
+            else:
+                result=steps.tick(self.desk,now,self.trial_deadline)
+                if result is not None:
+                    self.finish('result',(result,{},'本地测试结束'))
+                    return
+            self.root.after(40,self.trial_tick)
+        except (Halt,tk.TclError) as exc:
+            self.finish('fail',str(exc))
+        except Exception as exc:
+            self.finish('fail','自测异常 · '+type(exc).__name__)
 
     def begin(self,mode):
         if self.busy:return
@@ -225,14 +259,17 @@ class App:
         except (Halt,ValueError) as exc:
             self.write(str(exc))
 
-    def start(self,mode,target,term,model,frame,area):
+    def prepare(self,mode):
         self.busy=True
         self.mode=mode
-        self.target=target
         self.cancel=threading.Event()
         self.status.set('正在操作，请勿移动鼠标 · 按住 F8 停止')
         for widget in self.entries:widget.configure(state='disabled')
         self.combo.configure(state='disabled')
+
+    def start(self,mode,target,term,model,frame,area):
+        self.prepare(mode)
+        self.target=target
         self.desk=win.Desktop(target,self.cancel)
         if win.minimized(target[0]):win.show(target[0],9)
         win.activate(target[0])
@@ -244,14 +281,7 @@ class App:
         try:
             desk.start()
             end=time.monotonic()+90
-            if mode=='test':
-                for action in ('focus','type','enter'):
-                    snap=desk.capture()
-                    desk.perform(snap,action,area,term,end)
-                    log('本地测试 · 已发出 '+action+' · 目标 '+str(snap.pos(area)))
-                    desk.delay(.45)
-                result=(desk.capture(),{},'本地测试结束')
-            elif model:
+            if model:
                 def decide(*args):
                     # A late HTTP response can never directly dispatch an action.
                     reply=queue.Queue()
@@ -282,7 +312,7 @@ class App:
     def poll(self):
         if self.busy:
             if win.pressed(0x77):self.cancel.set()
-            if self.desk.active and not self.cancel.is_set():
+            if self.desk and self.desk.active and not self.cancel.is_set():
                 try:self.desk.guard()
                 except Halt as exc:
                     self.write(exc)
@@ -307,7 +337,7 @@ class App:
                     kind,data='fail','未同时收到点击、中文和回车，请核对输入法及显示缩放'
                 else:data=(data[0],{},'本地自测通过 · 点击、三体、回车')
             if self.trial and self.trial.winfo_exists():self.trial.destroy()
-            self.trial=None
+            self.trial=self.steps=None
         if kind=='fail':
             self.status.set('已停止 · 请查看下方记录')
             self.write(data)

@@ -81,10 +81,10 @@ class PlayerWindowTests(unittest.TestCase):
     def setUp(self):
         w = self.w = load_fake()
         self.order = [self.LAYER, self.PLAYER, self.HOME]
-        self.classes = {self.LAYER:'ViewsPlayerPluginWnd', self.POPUP:'#32770'}
-        self.owners = {self.LAYER:self.PLAYER, self.POPUP:self.PLAYER}
+        self.classes = {self.LAYER:'EVO_WidgetWin_0', self.POPUP:'#32770'}
+        self.owners = {self.LAYER:self.PLAYER, self.POPUP:self.PLAYER, self.HOME:99}
         self.pids = {h:4242 for h in (10,11,12,13)}
-        self.titles = {self.HOME:'腾讯视频', self.PLAYER:'腾讯视频'}
+        self.titles = {self.HOME:'腾讯视频', self.PLAYER:'腾讯视频', self.LAYER:'ViewsPlayerPluginWnd'}
         self.sizes = {self.HOME:(1482,1020), self.PLAYER:(120,75)}
         self.calls = []
 
@@ -159,7 +159,7 @@ class PlayerWindowTests(unittest.TestCase):
         self.w.grab.assert_not_called()
 
     def test_unknown_or_similar_class_blocks(self):
-        for name in ('','ViewsPlayerPluginWndExtra','viewsplayerpluginwnd'):
+        for name in ('','EVO_WidgetWin_0Extra','evo_widgetwin_0','ViewsPlayerPluginWnd'):
             self.classes[self.LAYER]=name
             with self.subTest(name=name),self.assertRaises(Halt):
                 self.d.capture()
@@ -184,7 +184,7 @@ class PlayerWindowTests(unittest.TestCase):
                 self.d.perform(shot(),op,FIELD,'三体',time.monotonic()+5)
         self.w.keys.assert_not_called()
 
-    def test_unique_labels_and_untitled_layer(self):
+    def test_titled_layer_hidden_and_owned_home_labeled(self):
         with patch.object(self.w.os,'getpid',return_value=1):
             windows,labels=self.w.listing()
         self.assertEqual([t[0] for t in windows],[self.PLAYER,self.HOME])
@@ -198,3 +198,33 @@ class PlayerWindowTests(unittest.TestCase):
         self.assertEqual(len(set(labels)),3)
         self.assertFalse(any('首页' in s for s in labels))
         self.assertTrue(all('尺寸未知' in s for s in labels))
+
+    def test_same_widget_class_and_owner_insufficient(self):
+        for title in ('', '其他浮窗', 'ViewsPlayerPluginWnd2', 'viewsplayerpluginwnd'):
+            self.titles[self.LAYER] = title
+            with self.subTest(title=title),self.assertRaises(Halt):
+                self.d.capture()
+        self.w.grab.assert_not_called()
+
+    def test_external_window_matching_title_and_class_is_blocked(self):
+        self.pids[self.LAYER]=8916
+        with self.assertRaisesRegex(Halt,'PID 8916'):
+            self.d.capture()
+        self.w.grab.assert_not_called()
+
+    def test_same_class_toolbar_above_good_layer_is_blocked(self):
+        self.classes[self.POPUP]='EVO_WidgetWin_0'
+        self.titles[self.POPUP]='浮条'
+        self.order.insert(0,self.POPUP)
+        with self.assertRaisesRegex(Halt,'EVO_WidgetWin_0'):
+            self.d.capture()
+        self.w.grab.assert_not_called()
+
+    def test_render_layer_identity_rechecked_at_mouse_hit(self):
+        def change_title(point):
+            self.titles[self.LAYER]='浮窗'
+            return self.LAYER
+        self.w.at=change_title
+        with self.assertRaises(Halt):
+            self.d.perform(shot(),'focus',FIELD,'',time.monotonic()+5)
+        self.w.click.assert_not_called()

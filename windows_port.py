@@ -18,6 +18,15 @@ from profiles import KEYS
 # contains only the bound numeric window handle and literal AutomationId.
 PROBE = r"""
 $ErrorActionPreference = 'Stop'
+# UIA bounds and desktop.box_of must both use physical screen pixels.
+# Set awareness on the PowerShell thread that performs all UIA queries.
+Add-Type -Namespace VisionPilot -Name NativeDpi -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr context);
+'@
+if ([VisionPilot.NativeDpi]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) -eq [IntPtr]::Zero) {
+  throw 'Cannot read UI Automation bounds in physical screen coordinates'
+}
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)

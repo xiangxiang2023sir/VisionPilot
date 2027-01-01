@@ -289,7 +289,8 @@ class Pilot:
                         else:
                             kind, data = 'fail', '已停止，未继续执行'
                     if kind in ('result','click_preview','playback_verified'):
-                        self._image = (self.target, data[0])
+                        if not data[1].get('player_target') or data[1]['player_target']==self.target:
+                            self._image = (self.target, data[0])
                     status = {'click_pending':'PENDING','click_preview':'PENDING',
                               'playback_verified':'SUCCESS','result':'READY',
                               'fail':'STOPPED' if self.cancel.is_set() else 'FAILED'}[kind]

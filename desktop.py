@@ -443,9 +443,9 @@ class Desktop:
                 # The worker guards the readback. The UI poller must not mistake
                 # our SendInput or the resulting focus handoff for user input.
                 self.active=False
+                self.manual_sent=True
             click()
             if manual:
-                self.manual_sent=True
                 if review and final_hit==control:
                     self.readback_layer=control
             return report

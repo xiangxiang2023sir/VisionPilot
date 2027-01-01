@@ -11,10 +11,12 @@ from core import Search, Halt, require
 import engine
 import hotkeys
 import lessons
+import local_ocr
 from navigation import Route
 from pilot import Pilot
 import playback
 import profiles
+import tencent_results
 from vision import Model
 from trial_logic import TrialSteps
 from windows_port import WindowsPort, Probe, executable, anchor_config, integer_readout, focused_edit
@@ -72,6 +74,70 @@ class WindowsPilot(Pilot):
         require(not value,'请清空目标输入框后重新预览')
         doc=lessons.build_submission(name,exe,cls,title,locator)
         return self._preview(target,profiles.Profile(**doc).compile('W1',text),doc)
+
+    def inspect_tencent_result(self, target, title, season=None):
+        exe,_,_=self.describe_window(target)
+        require(exe.casefold()=='qqlive.exe','请选择腾讯视频桌面客户端')
+        tencent_results.full_title(title,season)
+        return self._start('tencent_result',target,title,(season,False))
+
+    def play_tencent_result(self, target, title, season=None, *, confirmed=False):
+        exe,_,_=self.describe_window(target)
+        require(exe.casefold()=='qqlive.exe' and confirmed is True,'请确认在腾讯视频中打开指定结果')
+        tencent_results.full_title(title,season)
+        return self._start('tencent_result',target,title,(season,True))
+
+    def _tencent_result(self, desk, title, options, log):
+        season,play=options
+        first=desk.capture()
+        evidence=tencent_results.find_result(first,local_ocr.read(first),title,season)
+        log(f"{evidence['title']} · {evidence['status']} · 视觉模型 API 0 次")
+        if not play or evidence['status']!='PLAYABLE':
+            return 'result',(first,evidence,'已检查结果卡片，未发送点击')
+        fresh=desk.capture()
+        first.check_geometry(fresh,time.monotonic())
+        require(tencent_results.find_result(fresh,local_ocr.read(fresh),title,season)==evidence,
+                '结果卡片在点击前发生变化')
+        w=self.win
+        initial=w.process_windows(desk.proc)
+        # An already-open playback window is not evidence of a new playback.
+        require(not any(w.player_layer(desk.hwnd,h) for h in initial),'起始窗口已包含播放器')
+        desk.perform(fresh,'manual_click',evidence['box_px'],'',time.monotonic()+10)
+        log('已单击一次，后续仅观察播放器')
+        limit=time.monotonic()+10
+        hwnd=0
+        while time.monotonic()<limit:
+            desk.check_intervention()
+            front=w.foreground()
+            require(not front or w.pid(front)==desk.proc,'其他进程取得前台，停止播放器核验')
+            visible = w.process_windows(desk.proc)
+            for root in (visible-initial)|{desk.hwnd}:
+                if front and (front==root or w.player_layer(root,front)):
+                    if root!=desk.hwnd:
+                        require((w.get_window(root,w.GW_OWNER) or 0) in (0,desk.hwnd),
+                                '新播放窗口所有者不符')
+                    if front==root and any(w.player_layer(root,h) for h in visible):
+                        hwnd=root
+                        break
+            if hwnd:
+                break
+            desk.cancel.wait(.10)
+        require(hwnd,'未确认新播放器进入前台')
+        target=(hwnd,desk.proc,w.window_title(hwnd))
+        player=w.Desktop(target,desk.cancel)
+        player.pointer=desk.pointer
+        player.check_player()
+        before=player.capture()
+        a=tencent_results.player_readout(before,local_ocr.read(before),evidence['title'])
+        player.delay(1.5)
+        after=player.capture()
+        before.check_geometry(after,time.monotonic())
+        player.check_player()
+        b=tencent_results.player_readout(after,local_ocr.read(after),evidence['title'])
+        player.guard()
+        require(0<b-a<=12,'未确认指定影片的播放进度递增')
+        return 'playback_verified',(after,dict(evidence,player_target=target,elapsed=[a,b]),
+                                     '已核对片名、季数和播放进度')
 
     def learn(self, target, task, *, frame, vision, confirmed=False):
         """Request a read-only candidate using the screenshot the caller reviewed."""
@@ -388,6 +454,10 @@ class WindowsPilot(Pilot):
                 outcome=engine.run(model,port,log)
                 self.events.put(('profile',(outcome,port.frame)))
                 return
+            if mode=='tencent_result':
+                event,result=self._tencent_result(desk,term,model,log)
+                self.events.put((event,result))
+                return
             if mode in ('learn','route_trigger'):
                 result=self._learn(desk,frame,term,model,route_trigger=mode=='route_trigger')
             elif mode in ('play','pause'):
@@ -444,5 +514,5 @@ class WindowsPilot(Pilot):
                                      'E3002' if sent else 'E1002',reason)
                 self.events.put(('profile',(result,None)))
                 return
-            sent=clicked or (mode in ('play','pause') and desk.manual_sent)
+            sent=clicked or (mode in ('focus','play','pause','tencent_result') and desk.manual_sent is True)
             self.events.put(('click_pending' if sent else 'fail',reason))

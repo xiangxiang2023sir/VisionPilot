@@ -54,11 +54,18 @@ class WindowsPilot(Pilot):
 
     def learn(self, target, task, *, frame, vision, confirmed=False):
         """Request a read-only candidate using the screenshot the caller reviewed."""
+        return self._start_learning('learn',target,task,frame,vision,confirmed)
+
+    def learn_route_trigger(self, target, task, *, frame, vision, confirmed=False):
+        """Suggest one locally identifiable button for a demonstration."""
+        return self._start_learning('route_trigger',target,task,frame,vision,confirmed)
+
+    def _start_learning(self, mode, target, task, frame, vision, confirmed):
         self._check_image(target, frame)
         require(confirmed is True, '请先确认发送当前截图、任务和控件编号')
         task = profiles.text(task.strip() if isinstance(task,str) else task)
         require(vision and len(vision)==3, '请先配置视觉模型')
-        return self._start('learn', target, task, Model(*vision), frame)
+        return self._start(mode, target, task, Model(*vision), frame)
 
     def begin_route_observation(self, target, name, method):
         """Bind the starting state before one manually demonstrated input."""
@@ -153,7 +160,7 @@ class WindowsPilot(Pilot):
             if not ok:raise value
             return value
 
-    def _learn(self, desk, frame, task, model):
+    def _learn(self, desk, frame, task, model, *, route_trigger=False):
         hwnd = self.target[0]
         exe, cls, title = self._describe(self.target)
         require(title==self.target[2], '窗口标题已改变，请重新选择并截图')
@@ -169,9 +176,27 @@ class WindowsPilot(Pilot):
             guard()
             data = probe.query(hwnd,'@catalog',guard,deadline)
             buttons, readouts, _ = lessons.catalog(data['items'])
-            require(readouts, '单页学习需要可用的文字读数')
+            if route_trigger:
+                require(buttons,'起始页没有可用的切换按钮')
+            else:
+                require(readouts, '单页学习需要可用的文字读数')
             frame.check_geometry(desk.capture(),time.monotonic())
             guard()
+            if route_trigger:
+                raw = self._request_model(desk,model.route_trigger,frame,task,buttons,20)
+                require(type(raw) is dict and raw.keys()=={'frame_id','button_id'}
+                        and raw['frame_id']==frame.fid and raw['button_id'] in buttons,
+                        '模型未找到当前截图中可确认的切换按钮')
+                button = raw['button_id']
+                guard()
+                item = probe.query(hwnd,button,guard,deadline)
+                require(item.get('kind')=='ControlType.Button','触发控件已变化')
+                x,y = item['x']-frame.rect[0],item['y']-frame.rect[1]
+                box=(x,y,x+item['w'],y+item['h'])
+                frame.check_patch(desk.capture(),box,time.monotonic())
+                guard()
+                proposal=dict(name=task,method=dict(action='CLICK',target=button))
+                return frame, {'route':proposal}, '切换候选已生成，请核对并示范一次'
             raw = self._request_model(desk, model.learn, frame, task, buttons, readouts, 20)
             require(type(raw) is dict and raw.get('frame_id')==frame.fid, '学习结果的截图编号不匹配')
             required = {'frame_id','result_id','expected'}
@@ -342,8 +367,8 @@ class WindowsPilot(Pilot):
                 outcome=engine.run(model,port,log)
                 self.events.put(('profile',(outcome,port.frame)))
                 return
-            if mode=='learn':
-                result=self._learn(desk,frame,term,model)
+            if mode in ('learn','route_trigger'):
+                result=self._learn(desk,frame,term,model,route_trigger=mode=='route_trigger')
             elif mode in ('play','pause'):
                 goal=playback.PLAY if mode=='play' else playback.PAUSE
                 result=playback.run(desk,goal,playback.load(),log)

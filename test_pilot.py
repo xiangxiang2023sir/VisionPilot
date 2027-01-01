@@ -297,6 +297,43 @@ class LiveAdapterContract(unittest.TestCase):
         self.assertEqual(result.status,'SUCCESS')
         self.assertTrue(result.executed and result.verified)
 
+    def test_ai_route_trigger_is_read_only_and_uses_source_button_catalog(self):
+        frame=Frame('1',(0,0,8,8),bytes(192),time.monotonic())
+        desk=self.win.Desktop.return_value
+        desk.capture.return_value=frame
+        self.win.window_class.return_value='ApplicationFrameWindow'
+        self.win.window_title.return_value='计算器'
+        button=dict(id='OpenDetails',kind='ControlType.Button',x=1,y=1,w=4,h=4)
+        self.api.capture(self.target)
+        drain(self.api)
+        with patch('windows_runtime.Model') as model, \
+                patch('windows_runtime.Probe') as probe, \
+                patch('windows_runtime.executable',return_value='Calculator.exe'), \
+                patch('lessons.save') as save:
+            options=dict(frame=frame,vision=('url','model','secret'))
+            with self.assertRaises(Halt):
+                self.api.learn_route_trigger(self.target,'打开详情',**options)
+            model.assert_not_called()
+            for response in (dict(frame_id='stale',button_id='OpenDetails'),
+                             dict(frame_id='1',button_id='Unknown'),
+                             dict(frame_id='1',button_id='OpenDetails',action='CLICK')):
+                with self.subTest(response=response):
+                    probe.return_value.query.side_effect=[dict(items=[button])]
+                    model.return_value.route_trigger.return_value=response
+                    self.api.learn_route_trigger(self.target,'打开详情',confirmed=True,**options)
+                    self.assertEqual(drain(self.api)[-1][0],'fail')
+                    self.api.capture(self.target)
+                    drain(self.api)
+            probe.return_value.query.side_effect=[dict(items=[button]),button]
+            model.return_value.route_trigger.return_value=dict(frame_id='1',button_id='OpenDetails')
+            self.api.learn_route_trigger(self.target,'打开详情',confirmed=True,**options)
+            kind,(_,info,_)=drain(self.api)[-1]
+            self.assertEqual(kind,'result')
+            self.assertEqual(info['route'],dict(name='打开详情',method=dict(action='CLICK',target='OpenDetails')))
+            model.return_value.route_trigger.assert_called_with(frame,'打开详情',['OpenDetails'],20)
+            desk.perform.assert_not_called()
+            save.assert_not_called()
+
     def test_changed_pid_rejected_before_activation(self):
         self.win.pid.return_value = 123
         with self.assertRaises(Halt):

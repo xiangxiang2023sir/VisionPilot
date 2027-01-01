@@ -254,6 +254,7 @@ class LiveAdapterContract(unittest.TestCase):
         readout = dict(id='CalculatorResults',kind='ControlType.Text',label='显示为 0')
         response = dict(frame_id='1',button_id=button['id'],result_id=readout['id'],
                         expected='2',format='plain')
+        without_format = {key:value for key,value in response.items() if key!='format'}
         self.api.capture(self.target)
         drain(self.api)
         with patch('windows_runtime.Model') as model, \
@@ -264,7 +265,9 @@ class LiveAdapterContract(unittest.TestCase):
                 self.api.learn(self.target,'输入 2',frame=frame,vision=('url','model','secret'))
             model.assert_not_called()
             for invalid in (dict(response,frame_id='old'),dict(response,button_id='unknown'),
-                            dict(response,format='command'),dict(response,expected='')):
+                            dict(response,format='command'),dict(response,expected=''),
+                            dict(response,type='integer'),dict(without_format,type='command'),
+                            dict(without_format,action='CLICK'),{'frame_id':'1'}):
                 with self.subTest(invalid=invalid):
                     probe.return_value.query.side_effect = [{'items':[button,readout]},button,readout]
                     model.return_value.learn.return_value = invalid
@@ -284,13 +287,17 @@ class LiveAdapterContract(unittest.TestCase):
                     kind, (_, details, _) = drain(self.api)[-1]
                     self.assertEqual((kind,details['lesson']['verify']),('result','plain'))
                     self.assertEqual(details['lesson']['expected'],expected)
-            probe.return_value.query.side_effect = [{'items':[button,readout]},button,readout]
-            model.return_value.learn.return_value = response
-            self.api.learn(self.target,'输入 2',frame=frame,vision=('url','model','secret'),confirmed=True)
-            kind, (_, details, _) = drain(self.api)[-1]
-            self.assertEqual(kind,'result')
-            self.assertEqual(details['lesson']['verify'],'integer')
-            self.assertIn('整数读数',details['preview'])
+            for inferred in (response,without_format,dict(without_format,format=None),
+                             dict(without_format,type='plain'),dict(response,format='integer')):
+                with self.subTest(inferred=inferred):
+                    probe.return_value.query.side_effect = [{'items':[button,readout]},button,readout]
+                    model.return_value.learn.return_value = inferred
+                    self.api.learn(self.target,'输入 2',frame=frame,
+                                   vision=('url','model','secret'),confirmed=True)
+                    kind, (_, details, _) = drain(self.api)[-1]
+                    self.assertEqual(kind,'result')
+                    self.assertEqual(details['lesson']['verify'],'integer')
+                    self.assertIn('整数读数',details['preview'])
             model.return_value.learn.assert_called_with(frame,'输入 2',['num2Button'],['CalculatorResults'],20)
             save.assert_not_called()
             run.assert_not_called()

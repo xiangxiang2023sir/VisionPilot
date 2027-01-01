@@ -97,11 +97,14 @@ class WindowsPilot(Pilot):
             guard()
             raw = self._request_model(desk, model.learn, frame, task, buttons, readouts, 20)
             require(type(raw) is dict and raw.get('frame_id')==frame.fid, '学习结果的截图编号不匹配')
-            require(raw.keys()=={'frame_id','button_id','result_id','expected','format'},
+            required = {'frame_id','button_id','result_id','expected'}
+            formats = {'format','type'}
+            require(required <= raw.keys() <= required | formats and not formats <= raw.keys(),
                     '模型未给出完整的按钮与核验条件')
             button, result = raw['button_id'], raw['result_id']
-            require(button in buttons and result in readouts and raw['format'] in ('plain','integer'),
-                    '学习结果引用了未登记的控件或读数格式')
+            verify = raw.get('format',raw.get('type'))
+            require(button in buttons and result in readouts,'学习结果引用了未登记的控件')
+            require(verify is None or verify in ('plain','integer'),'学习结果的读数格式无效')
             guard()
             button_item = probe.query(hwnd,button,guard,deadline)
             guard()
@@ -111,7 +114,8 @@ class WindowsPilot(Pilot):
             frame.check_geometry(desk.capture(),time.monotonic())
             guard()
             expected = profiles.text(raw['expected'],80)
-            verify = raw['format']
+            if verify is None:
+                verify = 'plain'
             numeric = expected.isascii() and expected.isdecimal()
             require(verify!='integer' or numeric,'数字读数必须是非负整数')
             if verify=='plain' and numeric:

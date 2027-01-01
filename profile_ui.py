@@ -79,12 +79,13 @@ def open_panel(app):
     ui_kit.text(right,textvariable=name,font=(ui_kit.FAMILY,12,'bold')).pack(fill='x',padx=px(14),pady=(px(12),0))
     ui_kit.text(right,textvariable=meta,fg=P['sub'],font=ui_kit.SMALL).pack(fill='x',padx=px(14),pady=(px(2),px(8)))
     row=tk.Frame(right,bg=P['surface'])
-    row.pack(fill='x',padx=px(14))
     ui_kit.text(row,'文本参数').pack(side='left')
     value=tk.StringVar(value='VisionPilot 本地测试')
     entry=ttk.Entry(row,textvariable=value)
     entry.pack(fill='x',expand=True,side='left',padx=(px(8),0))
-    ui_kit.text(right,'执行步骤',font=ui_kit.BOLD).pack(fill='x',padx=px(14),pady=(px(12),px(4)))
+    steps_title=ui_kit.text(right,'执行步骤',font=ui_kit.BOLD)
+    steps_title.pack(fill='x',padx=px(14),pady=(px(8),px(4)))
+    param=row
     steps=tk.Frame(right,bg=P['surface'])
     steps.pack(fill='both',expand=True,padx=(px(14),px(4)),pady=(0,px(10)))
     preview=tk.Text(steps,width=50,height=11,wrap='word',font=ui_kit.FONT,bg='#f7f9fb',fg=P['text'],
@@ -123,6 +124,11 @@ def open_panel(app):
             return
         forget.configure(state='normal' if row['local'] else 'disabled')
         entry.configure(state='normal' if row['needs_text'] else 'disabled')
+        # Only flows that type text show the parameter box.
+        if row['needs_text']:
+            param.pack(fill='x',padx=px(14),pady=(0,px(4)),before=steps_title)
+        else:
+            param.pack_forget()
         name.set(ui_format.action_name(row))
         source='本机示教' if row['local'] else '内置配置'
         try:

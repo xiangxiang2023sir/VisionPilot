@@ -85,7 +85,7 @@ def open_panel(app):
     suffix.insert(0,title.rsplit(' - ',1)[-1])
     suffix.pack(side='left',fill='x',expand=True)
 
-    f=section('① 录入快捷键','点录入框后按键，每组松开再按下一组，最多 8 组')
+    f=section('录入快捷键','点录入框后按键，每组松开再按下一组，最多 8 组')
     keys=[]
     down=set()
     shown=tk.StringVar(value='点击这里录入，最多 8 组')
@@ -118,13 +118,14 @@ def open_panel(app):
     button(f,'撤回一组',undo)
     scope=choice(f,['非编辑区','多行正文'],10)
 
-    f=section('② 点击方式（可选）','选择窗口按钮，或使用主界面的截图选点')
+    f=section('点击方式（可选）','选择窗口按钮，或用主界面的截图选点')
     buttons=choice(f,['不使用控件'],26)
     by_point=tk.BooleanVar(value=False)
     desc=f"截图坐标 ({anchor['x']}, {anchor['y']})" if anchor else '尚未截图选点'
     ttk.Checkbutton(f,text=desc,variable=by_point,state='normal' if anchor else 'disabled').pack(side='right')
 
-    f=section('③ 调整优先级','仅在发送前判断可用性，未配置的方式自动忽略')
+    f=section('调整优先级','配置了两种以上方式时出现，未配置的方式自动忽略')
+    priority=f.master
     order=tk.Listbox(f,height=3,width=22,exportselection=False,selectmode='browse',activestyle='none',
                      bg=S,fg=P['text'],relief='flat',font=ui_kit.FONT,highlightthickness=1,
                      highlightbackground=P['border'],highlightcolor=P['brand'],
@@ -150,7 +151,8 @@ def open_panel(app):
     configured=ui_kit.text(f,'',fg=P['sub'],font=ui_kit.SMALL,wrap=px(220))
     configured.pack(side='left',fill='x',expand=True,padx=px(10))
 
-    f=section('④ 结果核验','人工核对只回截一次，程序不会自动判定成功')
+    f=section('结果核验','人工核对只回截一次，程序不会自动判定成功')
+    last=f.master
     verify=choice(f,['人工核对截图','正文已全选','控件文字相等','控件数字相等'],14)
     result=choice(f,['选择读数控件'],23)
     expected=ttk.Entry(f,width=12)
@@ -168,6 +170,11 @@ def open_panel(app):
         if buttons.current()>0:have.append('按钮 '+buttons.get())
         if by_point.get():have.append('截图坐标')
         configured.configure(text='已配置：'+'、'.join(have) if have else '尚未配置执行方式')
+        # Ordering only matters once there is a fallback; keep the dialog short for beginners.
+        if len(have)>=2 and not priority.winfo_manager():
+            priority.pack(fill='x',pady=(px(8),0),before=last)
+        elif len(have)<2 and priority.winfo_manager():
+            priority.pack_forget()
     buttons.bind('<<ComboboxSelected>>',summary)
     by_point.trace_add('write',summary)
     summary()

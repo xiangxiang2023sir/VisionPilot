@@ -55,6 +55,7 @@ class App:
         self.left=self.top=0
         self.entries=[]
         self.windows=[]
+        self.lines=0
         self.kit=ui_kit.setup(root)
         px=self.kit.px
         if api.demo:root.bind('<F8>',lambda _:self.stop())
@@ -74,16 +75,17 @@ class App:
         self.info=tk.StringVar()
         self.pointer=tk.StringVar()
         self.jobs=tk.StringVar()
+        self.last=tk.StringVar()
         self.build_header()
         if api.demo:self.build_demo_note()
         self.build_target()
         body=ttk.Frame(root)
         body.pack(fill='both',expand=True,padx=px(12),pady=(0,px(12)))
         self.build_sidebar(body)
-        pane=ttk.PanedWindow(body,orient='vertical')
-        pane.pack(side='left',fill='both',expand=True)
-        pane.add(self.build_preview(pane),weight=1)
-        pane.add(self.build_log(pane),weight=0)
+        column=ttk.Frame(body)
+        column.pack(side='left',fill='both',expand=True)
+        self.build_log(column)
+        self.build_preview(column)
         self.status.trace_add('write',lambda *_:self.paint_status())
         for var in (self.url,self.name,self.key):
             var.trace_add('write',lambda *_:self.paint_model())
@@ -125,8 +127,7 @@ class App:
         px=self.kit.px
         note=tk.Frame(self.root,bg='#fff4d6')
         note.pack(fill='x')
-        ui_kit.text(note,'离线演示：只操作模拟窗口，不会启动程序、控制鼠标键盘或调用模型。'
-                    '示教只保存在内存，关闭后清空。真实操作请用 Start.bat。',
+        ui_kit.text(note,'离线演示：只操作模拟窗口，不会控制真实的鼠标键盘。示教只保存在内存，关闭后清空。',
                     bg='#fff4d6',fg='#6b4a00',font=ui_kit.SMALL).pack(fill='x',padx=px(16),pady=px(5))
 
     def build_target(self):
@@ -150,16 +151,23 @@ class App:
         outer,page=ui_kit.scroll_area(book,P['surface'],px(14),px(12))
         book.add(outer,text=title)
         if self.api.demo and not demo_ready:
-            ui_kit.text(page,'离线演示不提供这一组功能，按钮仅供查看布局。真实操作请用 Start.bat。',
+            ui_kit.text(page,'离线演示不提供高级功能，按钮仅供查看。真实操作请用 Start.bat。',
                         bg=P['warn_soft'],fg=P['warn'],font=ui_kit.SMALL,wrap=px(236),
                         padx=px(8),pady=px(5)).pack(fill='x',pady=(0,px(4)))
         return page
 
     def section(self,page,title,note=''):
         px=self.kit.px
-        ui_kit.text(page,title,font=ui_kit.BOLD).pack(fill='x',pady=(px(10),px(2)))
+        ui_kit.text(page,title,font=ui_kit.BOLD).pack(fill='x',pady=(px(12),px(2)))
         if note:
-            ui_kit.text(page,note,fg=P['sub'],font=ui_kit.SMALL,wrap=px(240)).pack(fill='x',pady=(0,px(6)))
+            ui_kit.text(page,note,fg=P['sub'],font=ui_kit.SMALL,wrap=px(230)).pack(fill='x',pady=(0,px(6)))
+
+    def action(self,page,label,func,title,note,style=''):
+        """One everyday task: a plain title, one line of help and a large button."""
+        px=self.kit.px
+        ui_kit.text(page,title,font=(ui_kit.FAMILY,11,'bold')).pack(fill='x',pady=(px(14),px(2)))
+        ui_kit.text(page,note,fg=P['sub'],font=ui_kit.SMALL,wrap=px(230)).pack(fill='x',pady=(0,px(7)))
+        self.button(page,label,func,style).pack(fill='x',ipady=px(3))
 
     def buttons(self,page,items):
         px=self.kit.px
@@ -178,44 +186,35 @@ class App:
         book.pack(side='left',fill='y',padx=(0,px(10)))
         self.book=book
 
-        page=self.tab(book,'流程')
-        self.section(page,'本地流程','内置配置和本机示教。预览后确认执行一次，待核实时不自动重跑。')
-        self.button(page,'配置流程…',lambda:profile_ui.open_panel(self),'Primary').pack(fill='x')
-        self.section(page,'人工示教','录入快捷键、窗口按钮或截图坐标，保存为本机流程。')
-        self.button(page,'人工示教…',lambda:teach_ui.open_panel(self)).pack(fill='x')
-        self.section(page,'本地自测','用练习窗口检查点击、中文和回车是否送达，不联网。')
-        self.button(page,'本地自测',self.test).pack(fill='x')
+        page=self.tab(book,'常用')
+        self.action(page,'配置流程…',lambda:profile_ui.open_panel(self),'运行已有流程',
+                    '选一个流程，先看清每一步，确认后只执行一次','Primary')
+        self.action(page,'人工示教…',lambda:teach_ui.open_panel(self),'教它一个新操作',
+                    '录入快捷键或选择按钮，保存后可重复使用')
+        self.action(page,'本地自测',self.test,'第一次使用先自测',
+                    '检查鼠标点击和中文输入是否正常，不联网')
 
-        page=self.tab(book,'手动',False)
-        self.section(page,'搜索词','用于「输入搜索词」和 AI 搜索，1～60 个字符。')
+        page=self.tab(book,'高级',False)
+        self.section(page,'手动单步','先截图并在预览中单击选点，每步都会回截')
+        ui_kit.text(page,'搜索词（也用于 AI 搜索）',fg=P['sub'],font=ui_kit.SMALL).pack(fill='x',pady=(0,px(3)))
         self.field(page)
-        self.section(page,'单步操作','先截图并在预览中单击选点。每步都会回截，核对后再做下一步。')
+        tk.Frame(page,bg=P['surface'],height=px(6)).pack()
         self.buttons(page,[('移动到选点',lambda:self.begin('move'),''),
                            ('点击选点',lambda:self.begin('focus'),''),
                            ('输入搜索词',lambda:self.begin('type'),''),
                            ('回车',lambda:self.begin('enter'),''),
                            ('清空预览',self.reset,'')])
-        ui_kit.text(page,'输入和回车发给当前焦点。选点只用于画面复核，不会自动聚焦。',fg=P['muted'],
-                    font=ui_kit.SMALL,wrap=px(240)).pack(fill='x',pady=(px(8),0))
-
-        page=self.tab(book,'AI 视觉',False)
-        self.section(page,'视觉接口')
-        ui_kit.text(page,textvariable=self.model,fg=P['sub'],font=ui_kit.SMALL,wrap=px(240)).pack(
-            fill='x',pady=(0,px(6)))
-        self.button(page,'视觉设置',self.settings).pack(fill='x')
-        self.section(page,'搜索词')
-        self.field(page)
-        self.section(page,'AI 搜索','截图、搜索词和操作历史会发送到所配置的地址，每次发送前都会确认。自动搜索可能误点。')
-        self.buttons(page,[('AI 单步预览',lambda:self.begin('preview'),''),
-                           ('AI 自动搜索',lambda:self.begin('auto'),'Primary')])
-
-        page=self.tab(book,'播放',False)
-        self.section(page,'记住播放键','腾讯视频播放窗口专用。截图后点选播放键中心或用 AI 候选，核对红圈后记住。')
+        self.section(page,'AI 视觉','发送截图前会再次确认')
+        ui_kit.text(page,textvariable=self.model,fg=P['muted'],font=ui_kit.SMALL,wrap=px(230)).pack(
+            fill='x',pady=(0,px(4)))
+        self.buttons(page,[('视觉设置',self.settings,''),
+                           ('AI 单步预览',lambda:self.begin('preview'),''),
+                           ('AI 自动搜索',lambda:self.begin('auto'),'')])
+        self.section(page,'播放控制','腾讯视频播放窗口专用')
         self.buttons(page,[('AI 识别播放键',lambda:self.begin('identify'),''),
-                           ('记住播放键',lambda:self.begin('remember'),'')])
-        self.section(page,'播放控制','复核图标和进度，确认处于相反状态才点击一次；无法确认时停止，不补点。')
-        self.buttons(page,[('播放',lambda:self.begin('play'),'Primary'),
-                           ('暂停',lambda:self.begin('pause'),'Primary'),
+                           ('记住播放键',lambda:self.begin('remember'),''),
+                           ('播放',lambda:self.begin('play'),''),
+                           ('暂停',lambda:self.begin('pause'),''),
                            ('忘记播放键',self.forget,'Danger')])
 
     def field(self,page):
@@ -226,6 +225,7 @@ class App:
     def build_preview(self,pane):
         px=self.kit.px
         box=ui_kit.card(pane)
+        box.pack(fill='both',expand=True)
         head=tk.Frame(box,bg=P['surface'])
         head.pack(fill='x',padx=px(12),pady=(px(8),px(6)))
         ui_kit.text(head,'截图预览',font=ui_kit.BOLD).pack(side='left')
@@ -260,15 +260,23 @@ class App:
     def build_log(self,pane):
         px=self.kit.px
         box=ui_kit.card(pane)
-        head=tk.Frame(box,bg=P['surface'])
-        head.pack(fill='x',padx=px(12),pady=(px(6),px(2)))
-        ui_kit.text(head,'运行记录',font=ui_kit.BOLD).pack(side='left')
-        ui_kit.text(head,textvariable=self.jobs,fg=P['muted'],font=ui_kit.SMALL).pack(side='left',padx=px(10))
-        ttk.Button(head,text='清空',style='Ghost.TButton',command=self.clear_log).pack(side='right')
-        ttk.Button(head,text='复制',style='Ghost.TButton',command=self.copy_log).pack(side='right')
-        frame=tk.Frame(box,bg=P['surface'])
-        frame.pack(fill='both',expand=True,padx=(px(12),px(4)),pady=(0,px(8)))
-        self.logbox=tk.Text(frame,height=5,font=ui_kit.SMALL,bg=P['surface'],fg=P['text'],wrap='word',
+        box.pack(side='bottom',fill='x',pady=(px(10),0))
+        head=tk.Frame(box,bg=P['surface'],cursor='hand2')
+        head.pack(fill='x',padx=px(12),pady=px(6))
+        self.log_arrow=ui_kit.text(head,'▸  运行记录',font=ui_kit.BOLD,cursor='hand2')
+        self.log_arrow.pack(side='left')
+        self.log_tools=tk.Frame(head,bg=P['surface'])
+        ttk.Button(self.log_tools,text='复制',style='Ghost.TButton',command=self.copy_log).pack(side='left')
+        ttk.Button(self.log_tools,text='清空',style='Ghost.TButton',command=self.clear_log).pack(side='left')
+        ui_kit.text(self.log_tools,textvariable=self.jobs,fg=P['muted'],font=ui_kit.SMALL).pack(
+            side='left',padx=px(10))
+        self.log_last=ui_kit.text(head,textvariable=self.last,fg=P['muted'],font=ui_kit.SMALL,cursor='hand2')
+        self.log_last.pack(side='left',fill='x',expand=True,padx=px(12))
+        for w in (head,self.log_arrow,self.log_last):
+            w.bind('<Button-1>',lambda e:self.toggle_log())
+        self.log_frame=tk.Frame(box,bg=P['surface'])
+        frame=self.log_frame
+        self.logbox=tk.Text(frame,height=6,font=ui_kit.SMALL,bg=P['surface'],fg=P['text'],wrap='word',
                             state='disabled',relief='flat',padx=px(2),pady=px(2),highlightthickness=0,
                             spacing1=px(1),spacing3=px(1),cursor='arrow')
         scroll=ttk.Scrollbar(frame,command=self.logbox.yview)
@@ -333,7 +341,7 @@ class App:
             self.info.set('')
             return
         iw,ih=self.frame.rect[2:]
-        parts=[f'{iw} × {ih}',f'显示 {round(100*self.zoom/self.step)}%']
+        parts=[f'{iw} × {ih}']
         if self.selection:
             a,b,x,y=self.selection
             parts.append(f'选点 ({(a+x)//2}, {(b+y)//2})')
@@ -399,16 +407,35 @@ class App:
         box=self.logbox
         box.configure(state='normal')
         box.insert('end',time.strftime('%H:%M:%S')+'   ','time')
-        box.insert('end',line+'\n',tone or ui_format.tone(line))
+        tone=tone or ui_format.tone(line)
+        box.insert('end',line+'\n',tone)
+        self.lines+=1
+        self.last.set(f'{self.lines} 条 · 点击展开查看')
         if int(box.index('end-1c').split('.')[0])>3000:
             box.delete('1.0','1000.0')
         box.see('end')
         box.configure(state='disabled')
 
+    def toggle_log(self):
+        px=self.kit.px
+        if self.log_frame.winfo_manager():
+            self.log_frame.pack_forget()
+            self.log_tools.pack_forget()
+            self.log_last.pack(side='left',fill='x',expand=True,padx=px(12))
+            self.log_arrow.configure(text='▸  运行记录')
+        else:
+            self.log_last.pack_forget()
+            self.log_tools.pack(side='right')
+            self.log_frame.pack(fill='both',expand=True,padx=(px(12),px(4)),pady=(0,px(8)))
+            self.log_arrow.configure(text='▾  运行记录')
+            self.logbox.see('end')
+
     def clear_log(self):
         self.logbox.configure(state='normal')
         self.logbox.delete('1.0','end')
         self.logbox.configure(state='disabled')
+        self.lines=0
+        self.last.set('')
 
     def copy_log(self):
         self.root.clipboard_clear()
@@ -541,7 +568,7 @@ class App:
                    '②  点「获取截图」查看模拟画面，在图中单击选点',
                    '③  打开左侧「配置流程…」，预览并执行 W004')
         else:
-            steps=('①  先在左侧「流程」中运行「本地自测」',
+            steps=('①  先在左侧「常用」中运行「本地自测」',
                    '②  在上方选择目标窗口，点「获取截图」',
                    '③  在截图上单击选点，或直接打开「配置流程…」')
         title=c.create_text(w//2,0,text='还没有截图',fill=P['canvas_text'],font=(ui_kit.FAMILY,13,'bold'),

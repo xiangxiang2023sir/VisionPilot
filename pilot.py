@@ -170,14 +170,18 @@ class Pilot:
     def describe_keys(self, keys):
         return hotkeys.describe(keys)
 
-    def preview_lesson(self, target, name, suffix, methods, verify='manual', result_id='', expected=''):
+    def preview_lesson(self, target, name, suffix, methods, verify='manual', result_id='', expected='',
+                       *, exact=False):
         self._check_target(target)
         self._draft = None
         exe, cls, title = self.describe_window(target)
-        require(suffix.strip() and title.casefold().endswith(suffix.strip().casefold()),
-                '标题后缀必须与目标窗口匹配')
-        doc = lessons.build(name.strip(), exe, cls, suffix.strip(), deepcopy(methods),
-                            verify, result_id, expected)
+        require(type(exact) is bool, '标题匹配选项必须为布尔值')
+        match = suffix if exact else suffix.strip()
+        titles_match = title.casefold() == match.casefold() if exact else (
+            match and title.casefold().endswith(match.casefold()))
+        require(titles_match, '标题匹配条件必须与目标窗口一致')
+        doc = lessons.build(name.strip(), exe, cls, match, deepcopy(methods),
+                            verify, result_id, expected, exact=exact)
         return self._preview(target, profiles.Profile(**doc).compile('W1'), doc)
 
     def _save(self, doc):
@@ -187,8 +191,10 @@ class Pilot:
         target, plan, doc = self._consume(ticket, True, confirmed)
         require(type(run) is bool, '执行选项必须为布尔值')
         exe, cls, title = self.describe_window(target)
+        match = plan.page['titles'][0].casefold()
+        title_matches = title.casefold() == match if plan.page.get('exact') else title.casefold().endswith(match)
         require(exe in plan.app['processes'] and cls in plan.page['classes'] and
-                title.casefold().endswith(plan.page['titles'][0].casefold()), '窗口已改变，请重新示教')
+                title_matches, '窗口已改变，请重新示教')
         key = self._save(doc)
         self._log('已保存示教 ' + key[:6])
         return dict(id='lesson/' + key + '/W1',

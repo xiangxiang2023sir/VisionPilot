@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from core import Halt
+from core import Frame, Halt
 from demo import DemoPilot
 from windows_runtime import WindowsPilot
 
@@ -234,7 +234,6 @@ class LiveAdapterContract(unittest.TestCase):
             self.assertIn('ESC',run.call_args.args[0].preview())
 
     def test_confirmation_required_for_model_and_manual_actions(self):
-        from core import Frame
         self.win.Desktop.return_value.capture.return_value = Frame('1',(0,0,4,4),bytes(48),0)
         self.api.capture(self.target)
         frame = drain(self.api)[-1][1][0]
@@ -244,3 +243,104 @@ class LiveAdapterContract(unittest.TestCase):
                     self.api.operate(mode,self.target,frame=frame,area=(1,1,2,2),term='三体')
             model.assert_not_called()
             self.win.Desktop.return_value.perform.assert_not_called()
+
+    def test_learning_candidate_requires_review_before_persistence_and_runs_offline(self):
+        frame = Frame('1',(0,0,4,4),bytes(48),time.monotonic())
+        desk = self.win.Desktop.return_value
+        desk.capture.return_value = frame
+        self.win.window_class.return_value = 'ApplicationFrameWindow'
+        self.win.window_title.return_value = '计算器'
+        button = dict(id='num2Button',kind='ControlType.Button')
+        readout = dict(id='CalculatorResults',kind='ControlType.Text')
+        response = dict(frame_id='1',button_id=button['id'],result_id=readout['id'],
+                        expected='2',format='integer')
+        self.api.capture(self.target)
+        drain(self.api)
+        with patch('windows_runtime.Model') as model, \
+                patch('windows_runtime.Probe') as probe, \
+                patch('windows_runtime.executable',return_value='Calculator.exe'), \
+                patch('lessons.save') as save, patch('windows_runtime.engine.run') as run:
+            with self.assertRaises(Halt):
+                self.api.learn(self.target,'输入 2',frame=frame,vision=('url','model','secret'))
+            model.assert_not_called()
+            for invalid in (dict(response,frame_id='old'),dict(response,button_id='unknown'),
+                            dict(response,format='command'),dict(response,expected='')):
+                with self.subTest(invalid=invalid):
+                    probe.return_value.query.side_effect = [{'items':[button,readout]},button,readout]
+                    model.return_value.learn.return_value = invalid
+                    self.api.learn(self.target,'输入 2',frame=frame,
+                                   vision=('url','model','secret'),confirmed=True)
+                    self.assertEqual(drain(self.api)[-1][0],'fail')
+                    self.api.capture(self.target)
+                    drain(self.api)
+            probe.return_value.query.side_effect = [{'items':[button,readout]},button,readout]
+            model.return_value.learn.return_value = response
+            self.api.learn(self.target,'输入 2',frame=frame,vision=('url','model','secret'),confirmed=True)
+            kind, (_, details, _) = drain(self.api)[-1]
+            self.assertEqual(kind,'result')
+            model.return_value.learn.assert_called_with(frame,'输入 2',['num2Button'],['CalculatorResults'],20)
+            save.assert_not_called()
+            run.assert_not_called()
+            desk.perform.assert_not_called()
+            preview = self.api.preview_lesson(self.target,**details['lesson'])
+            self.assertEqual(preview['preview'],details['preview'])
+            self.win.window_title.return_value = '其他计算器'
+            with self.assertRaises(Halt):
+                self.api.teach(preview['ticket'],confirmed=True)
+            save.assert_not_called()
+
+        # The existing offline lesson path accepts and executes the same candidate.
+        demo = DemoPilot()
+        demo.number = '0'
+        target = demo.list_windows()[0]['target']
+        preview = demo.preview_lesson(target,**details['lesson'])
+        saved = demo.teach(preview['ticket'],confirmed=True)
+        self.assertIsNone(saved['job'])
+        self.assertEqual(demo.number,'0')
+        demo.list_actions()
+        replay = demo.preview(target,saved['id'])
+        demo.execute(replay['ticket'],confirmed=True)
+        self.assertEqual(drain(demo)[-1][1][0].status,'SUCCESS')
+        self.assertEqual(demo.number,'2')
+
+    def test_cancelled_learning_discards_late_model_reply(self):
+        frame = Frame('1',(0,0,4,4),bytes(48),time.monotonic())
+        desk = self.win.Desktop.return_value
+        desk.capture.return_value = frame
+        self.win.window_class.return_value = 'ApplicationFrameWindow'
+        self.win.window_title.return_value = '计算器'
+        button = dict(id='num2Button',kind='ControlType.Button')
+        readout = dict(id='CalculatorResults',kind='ControlType.Text')
+        entered, release, replied = threading.Event(), threading.Event(), threading.Event()
+
+        def request(*args):
+            entered.set()
+            release.wait(6)
+            replied.set()
+            return dict(frame_id='1',button_id=button['id'],result_id=readout['id'],
+                        expected='2',format='integer')
+
+        def guard():
+            if self.api.cancel.is_set():
+                raise Halt('用户停止')
+
+        desk.guard.side_effect = guard
+        self.api.capture(self.target)
+        drain(self.api)
+        with patch('windows_runtime.Model') as model, \
+                patch('windows_runtime.Probe') as probe, \
+                patch('windows_runtime.executable',return_value='Calculator.exe'):
+            model.return_value.learn.side_effect = request
+            probe.return_value.query.return_value = {'items':[button,readout]}
+            self.api.learn(self.target,'输入 2',frame=frame,vision=('url','model','secret'),confirmed=True)
+            try:
+                self.assertTrue(entered.wait(2))
+                self.api.stop()
+                self.assertEqual(drain(self.api)[-1][0],'fail')
+                self.assertEqual(self.api.get_status()['result']['status'],'STOPPED')
+            finally:
+                release.set()
+            self.assertTrue(replied.wait(2))
+            probe.return_value.query.assert_called_once()
+            probe.return_value.close.assert_called_once()
+            self.assertEqual(self.api.poll(),[])

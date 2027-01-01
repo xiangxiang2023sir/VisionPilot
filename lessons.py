@@ -36,7 +36,7 @@ def catalog(items,point=None):
             hits[0] if len(hits)==1 else None)
 
 
-def build(name,exe,cls,title,methods,verify='manual',result_id='',expected=''):
+def build(name,exe,cls,title,methods,verify='manual',result_id='',expected='',*,exact=False):
     pf.check(name.strip() and title.strip(),'请填写功能名称与窗口标题后缀')
     controls={}
     choices=[]
@@ -59,8 +59,12 @@ def build(name,exe,cls,title,methods,verify='manual',result_id='',expected=''):
         controls['V1']=dict(name='目标读数',type='text',page_id='P1',
                             locator=dict(method='uia',id=result_id,format=verify))
         steps.append(dict(step=20,action='READ_TEXT',target='V1',equals=expected))
-    doc=dict(app=dict(schema_version='0.2',app_id='lesson',name=exe,processes=[exe]),
-             pages=dict(P1=dict(name=title,classes=[cls],titles=[title])),
+    page=dict(name=title,classes=[cls],titles=[title])
+    if exact:
+        page['exact']=True
+    doc=dict(app=dict(schema_version='0.3' if exact else '0.2',
+                      app_id='lesson',name=exe,processes=[exe]),
+             pages=dict(P1=page),
              controls=controls,
              functions=dict(F1=dict(name=name,page='P1',steps=[dict(step=10,action='CHOOSE',methods=choices)])),
              workflows=dict(W1=dict(name=name,page='P1',parameters={},steps=steps)))

@@ -11,6 +11,7 @@ import engine
 import lessons
 from pilot import Pilot
 import playback
+import profiles
 from vision import Model
 from trial_logic import TrialSteps
 from windows_port import WindowsPort, Probe, executable, anchor_config
@@ -46,6 +47,80 @@ class WindowsPilot(Pilot):
     def anchor(self, target, frame, area):
         self._check_image(target, frame, area)
         return anchor_config(self.win, target[0], frame, area)
+
+    def learn(self, target, task, *, frame, vision, confirmed=False):
+        """Request a read-only candidate using the screenshot the caller reviewed."""
+        self._check_image(target, frame)
+        require(confirmed is True, '请先确认发送当前截图、任务和控件编号')
+        task = profiles.text(task.strip() if isinstance(task,str) else task)
+        require(vision and len(vision)==3, '请先配置视觉模型')
+        return self._start('learn', target, task, Model(*vision), frame)
+
+    def _request_model(self, desk, request, *args):
+        # The network thread can only publish a reply. All Windows work stays
+        # with the guarded job, including when a late response is discarded.
+        reply=queue.Queue()
+        def send():
+            try:reply.put((True,request(*args)))
+            except Exception as error:reply.put((False,error))
+        limit=time.monotonic()+args[-1]
+        desk.guard()
+        threading.Thread(target=send,daemon=True).start()
+        while True:
+            desk.guard()
+            require(time.monotonic()<limit,'视觉请求超时，停止后续动作')
+            try:ok,value=reply.get(timeout=.05)
+            except queue.Empty:continue
+            desk.guard()
+            require(time.monotonic()<limit,'视觉请求超时，停止后续动作')
+            if not ok:raise value
+            return value
+
+    def _learn(self, desk, frame, task, model):
+        hwnd = self.target[0]
+        exe, cls, title = self._describe(self.target)
+        require(title==self.target[2], '窗口标题已改变，请重新选择并截图')
+
+        def guard():
+            desk.guard()
+            require(self.win.window_class(hwnd)==cls and self.win.window_title(hwnd)==title,
+                    '窗口身份已改变，请重新截图')
+
+        deadline = time.monotonic()+30
+        probe = Probe()
+        try:
+            guard()
+            data = probe.query(hwnd,'@catalog',guard,deadline)
+            buttons, readouts, _ = lessons.catalog(data['items'])
+            require(buttons and readouts, '单页学习需要可用的按钮与文字读数')
+            frame.check_geometry(desk.capture(),time.monotonic())
+            guard()
+            raw = self._request_model(desk, model.learn, frame, task, buttons, readouts, 20)
+            require(type(raw) is dict and raw.get('frame_id')==frame.fid, '学习结果的截图编号不匹配')
+            require(raw.keys()=={'frame_id','button_id','result_id','expected','format'},
+                    '模型未给出完整的按钮与核验条件')
+            button, result = raw['button_id'], raw['result_id']
+            require(button in buttons and result in readouts and raw['format'] in ('plain','integer'),
+                    '学习结果引用了未登记的控件或读数格式')
+            for key, kind in ((button,'Button'),(result,'Text')):
+                guard()
+                item = probe.query(hwnd,key,guard,deadline)
+                require(item.get('kind')=='ControlType.'+kind, '控件类型已改变，请重新截图')
+            frame.check_geometry(desk.capture(),time.monotonic())
+            guard()
+            expected = profiles.text(raw['expected'],80)
+            require(raw['format']!='integer' or (expected.isascii() and expected.isdecimal()),
+                    '数字读数必须是非负整数')
+            candidate = dict(name=task,suffix=title,methods=[dict(method='uia',id=button)],
+                             verify=raw['format'],result_id=result,expected=expected,exact=True)
+            doc = lessons.build(task,exe,cls,title,candidate['methods'],candidate['verify'],
+                                result,expected,exact=True)
+            plan = profiles.Profile(**doc).compile('W1')
+            return frame, {'lesson':candidate,'preview':plan.preview()}, '学习候选已生成，请核对后保存'
+        except profiles.Invalid as exc:
+            raise Halt(str(exc)) from None
+        finally:
+            probe.close()
 
     def _record_pressed(self, vk):
         return self.win.pressed(vk)
@@ -154,7 +229,9 @@ class WindowsPilot(Pilot):
                 outcome=engine.run(model,port,log)
                 self.events.put(('profile',(outcome,port.frame)))
                 return
-            if mode in ('play','pause'):
+            if mode=='learn':
+                result=self._learn(desk,frame,term,model)
+            elif mode in ('play','pause'):
                 goal=playback.PLAY if mode=='play' else playback.PAUSE
                 result=playback.run(desk,goal,playback.load(),log)
                 clicked=desk.manual_sent
@@ -172,20 +249,7 @@ class WindowsPilot(Pilot):
             elif model:
                 request_model=model.identify if mode=='identify' else model
                 def decide(*args):
-                    # A late HTTP response can never directly dispatch an action.
-                    reply=queue.Queue()
-                    def request():
-                        try:reply.put((True,request_model(*args)))
-                        except Exception as error:reply.put((False,error))
-                    limit=time.monotonic()+args[-1]
-                    threading.Thread(target=request,daemon=True).start()
-                    while True:
-                        desk.guard()
-                        require(time.monotonic()<limit,'视觉请求超时，停止后续动作')
-                        try:ok,value=reply.get(timeout=.05)
-                        except queue.Empty:continue
-                        if not ok:raise value
-                        return value
+                    return self._request_model(desk, request_model, *args)
                 if mode=='identify':
                     desk.check_player()
                     frame.check_geometry(desk.capture(),time.monotonic())

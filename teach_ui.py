@@ -8,14 +8,15 @@ import sys
 from core import Halt, require
 
 
-def open_panel(app):
+def open_panel(app, target=None, on_saved=None):
     api=app.api
-    index=app.combo.current()
     if app.busy:return
-    if not 0<=index<len(app.windows):
-        app.write('请先刷新并选择要示教的窗口')
-        return
-    target=app.windows[index]
+    if target is None:
+        index=app.combo.current()
+        if not 0<=index<len(app.windows):
+            app.write('请先刷新并选择要示教的窗口')
+            return
+        target=app.windows[index]
     hwnd,pid,_=target
     try:
         exe,cls,title=api.describe_window(target)
@@ -195,7 +196,7 @@ def open_panel(app):
             if test:
                 panel.grab_release()
                 panel.withdraw()
-            api.teach(plan['ticket'],confirmed=True,run=test)
+            saved=api.teach(plan['ticket'],confirmed=True,run=test)
         except (ValueError,Halt,OSError) as exc:
             if test:
                 panel.deiconify()
@@ -203,12 +204,15 @@ def open_panel(app):
             hint.set(str(exc))
             return
         panel.destroy()
+        if on_saved:
+            on_saved(saved['id'])
+            return
         app.write('已保存「'+plan['name']+'」，在「配置流程」中可执行或删除。')
         if test:app.profile_started(target)
 
     bottom=row()
     button(bottom,'取消',panel.destroy)
-    ttk.Button(bottom,text='保存并测试一次',command=lambda:save(True)).pack(side='right',padx=4)
+    if not on_saved:ttk.Button(bottom,text='保存并测试一次',command=lambda:save(True)).pack(side='right',padx=4)
     ttk.Button(bottom,text='仅保存',command=lambda:save(False),style='Primary.TButton').pack(side='right')
     panel.grab_set()
     name.focus_set()

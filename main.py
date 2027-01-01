@@ -18,7 +18,7 @@ class App:
         self.api=api
         self.root=root
         if api.demo:root.bind('<F8>',lambda _:self.stop())
-        root.title('VisionPilot   /   Windows 视觉操作台   0.6.0'+('    [离线演示]' if api.demo else ''))
+        root.title('VisionPilot   /   高级工具   0.8.1'+('    [离线演示]' if api.demo else ''))
         W,H=root.winfo_screenwidth(),root.winfo_screenheight()
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -381,5 +381,6 @@ if __name__=='__main__':
     else:
         raise SystemExit('真实桌面需要 Windows 10/11。离线界面请运行 python main.py --demo')
     ui=tk.Tk()
-    App(ui,api)
+    from home import Home
+    Home(ui,api,App)
     ui.mainloop()

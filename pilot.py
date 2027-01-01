@@ -30,6 +30,7 @@ class Pilot:
     demo = False
 
     def __init__(self):
+        self._book = None
         self._owner = threading.get_ident()
         self._actions = {}
         self._windows = set()
@@ -43,6 +44,23 @@ class Pilot:
         self._number = 0
         self._result = None
 
+    @property
+    def book(self):
+        self._check_owner()
+        if self._book is None:
+            from skillbook import SkillBook
+            self._book = SkillBook(self)
+        return self._book
+
+    def list_skills(self, software=None):
+        return self.book.list_skills(software)
+
+    def preview_skill(self, target, skill_id, params=None):
+        return self.book.preview(target, skill_id, params)
+
+    def execute_skill(self, ticket, *, confirmed=False):
+        return self.book.execute(ticket, confirmed=confirmed)
+
     def _check_owner(self):
         require(threading.get_ident() == self._owner, '请从控制器所属线程调用')
 
@@ -54,9 +72,14 @@ class Pilot:
         self._idle()
         require(isinstance(target, tuple) and target in self._windows, '请刷新并选择目标窗口')
 
+    def _invalidate_book(self):
+        if self._book is not None:
+            self._book.pending = self._book.transfer = None
+
     def list_windows(self):
         self._idle()
         self._draft = self._image = None
+        self._invalidate_book()
         items, labels = self._listing()
         self._windows = set(items)
         return [dict(target=t, label=label) for t, label in zip(items, labels, strict=True)]
@@ -84,6 +107,7 @@ class Pilot:
         """Reload the catalog. Return descriptors only, never live Plan objects."""
         self._idle()
         self._actions.clear()
+        self._invalidate_book()
         self._draft = None
         rows = []
 
@@ -127,6 +151,7 @@ class Pilot:
         return list(groups.values())
 
     def _preview(self, target, plan, doc=None):
+        self._invalidate_book()
         ticket = uuid.uuid4().hex
         self._draft = (ticket, target, plan, doc)
         return dict(ticket=ticket, name=plan.name, target=target, page=plan.page['name'],
@@ -238,6 +263,7 @@ class Pilot:
 
     def _reserve(self, mode):
         self._idle()
+        self._invalidate_book()
         self._draft = self._image = self._result = self.desk = None
         self.mode = mode
         self.cancel = threading.Event()
@@ -297,5 +323,10 @@ class Pilot:
                     self._result = dict(status=status, message=data if isinstance(data,str) else data[2])
                 self._log(self._result['status'] + ' · ' + self._result['message'])
                 self.busy = False
+                if self._book is not None:
+                    try:
+                        self._book.finished(self._number, self._result)
+                    except OSError as exc:
+                        self._log('本地验证状态未保存 · ' + str(exc))
             messages.append((kind, data))
         return messages

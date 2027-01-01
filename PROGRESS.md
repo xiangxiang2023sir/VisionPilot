@@ -1,5 +1,9 @@
 # VisionPilot 开发进度
 
+## 0.8.1 · dev-0.8.1
+
+单功能目录、首页和离线词典交换见 [词典手册](DICTIONARY.md)。保留 10 个原流程。新增 17 项自动化测试覆盖功能独立调用、模拟界面、模型授权、词典往返和错误阻断。Windows 桌面、真实模型与腾讯视频回归待验收。
+
 ## 0.8.0 · dev-0.8.0
 
 第一阶段接入参数化本地搜索提交。焦点在目标输入框时，`preview_text_submission(target, name, text)` 登记可由 UI Automation 读回的空输入框。经 `teach(ticket, confirmed=True)` 仅保存，再用 `preview(target, action_id, text)` 复用并执行。执行前核对窗口、输入框位置、DPI 和焦点，写入后读回完整片名，回车前再次核对。回车已尝试但结果尚未核验时返回 `PENDING`。

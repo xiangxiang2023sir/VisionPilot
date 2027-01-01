@@ -36,7 +36,7 @@ def catalog(items,point=None):
             hits[0] if len(hits)==1 else None)
 
 
-def build(name,exe,cls,title,methods,verify='manual',result_id='',expected='',*,exact=False):
+def build(name,exe,cls,title,methods,verify='manual',result_id='',expected='',*,exact=False,before=None):
     pf.check(name.strip() and title.strip(),'请填写功能名称与窗口标题后缀')
     controls={}
     choices=[]
@@ -48,6 +48,9 @@ def build(name,exe,cls,title,methods,verify='manual',result_id='',expected='',*,
             controls[key]=dict(name=method.get('id','截图选点'),type='button',page_id='P1',locator=method)
             choices.append(dict(action='CLICK',target=key))
     steps=[dict(step=10,action='CALL',target='F1')]
+    if before is not None:
+        pf.check(verify in ('integer','plain'),'前置读数要求文字或整数核验')
+        steps.insert(0,dict(step=5,action='CHECK_TEXT',target='V1',equals=before))
     if verify=='manual':
         steps.append(dict(step=20,action='SCREENSHOT'))
     elif verify=='selection':
@@ -59,10 +62,13 @@ def build(name,exe,cls,title,methods,verify='manual',result_id='',expected='',*,
         controls['V1']=dict(name='目标读数',type='text',page_id='P1',
                             locator=dict(method='uia',id=result_id,format=verify))
         steps.append(dict(step=20,action='READ_TEXT',target='V1',equals=expected))
+        if before is not None:
+            steps[-1]['changed']=True
     page=dict(name=title,classes=[cls],titles=[title])
     if exact:
         page['exact']=True
-    doc=dict(app=dict(schema_version='0.3' if exact else '0.2',
+    version='0.4' if before is not None else ('0.3' if exact else '0.2')
+    doc=dict(app=dict(schema_version=version,
                       app_id='lesson',name=exe,processes=[exe]),
              pages=dict(P1=page),
              controls=controls,

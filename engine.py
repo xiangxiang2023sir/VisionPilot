@@ -55,6 +55,12 @@ def run(plan,port,log,now=time.monotonic):
         guard()
         return port.read(plan.controls[target],limit)
 
+    def check_text(condition):
+        value=read(condition['target'])
+        if value!=condition['equals']:
+            raise Blocked('E2005','读数不符合执行前置条件，未发送该步骤的输入')
+        return value
+
     def wait_page():
         until=min(limit,now()+3)
         while True:
@@ -67,6 +73,7 @@ def run(plan,port,log,now=time.monotonic):
                 port.wait(.15)
 
     try:
+        baseline=None
         if plan.steps[0]['action']=='WAIT_PAGE':wait_page()
         else:guard()
         preflight(0)
@@ -110,6 +117,8 @@ def run(plan,port,log,now=time.monotonic):
                 checked=False
                 if op=='INPUT' and read(target)!='':
                     raise Blocked('E2003','编辑区已有内容，未覆盖或追加')
+                if index and plan.steps[index-1]['action']=='CHECK_TEXT':
+                    baseline=check_text(plan.steps[index-1])
                 next_step=plan.steps[index+1] if index+1<len(plan.steps) else None
                 switching=next_step and next_step['action']=='TRANSITION'
                 if switching:
@@ -124,19 +133,23 @@ def run(plan,port,log,now=time.monotonic):
                 continue
             elif op=='SCREENSHOT':
                 port.snapshot()
+            elif op=='CHECK_TEXT':
+                check_text(step)
             elif op in ('READ_TEXT','READ_SELECTION'):
                 # Only retry observations. A delayed read must never replay input.
                 until=min(limit,now()+3)
                 while True:
                     guard()
                     if op=='READ_TEXT':
-                        if read(target)==step['equals']:break
+                        value=read(target)
+                        if value==step['equals'] and (not step.get('changed') or value!=baseline):
+                            break
                     elif port.all_selected(plan.controls[target]):
                         break
                     if now()>=until:raise Blocked('E3002','未读到预期结果')
                     port.wait(.15)
                 checked=True
-                proof='已回读并核实目标值'
+                proof='已回读并核实状态变化' if step.get('changed') else '已回读并核实目标值'
             else:
                 raise Blocked('E4002','不支持的动作')
         guard()

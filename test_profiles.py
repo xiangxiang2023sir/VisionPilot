@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from core import Halt
 import engine
+import lessons
 import profiles
 from windows_port import WindowsPort, GuiInfo, anchor_point, anchor_config
 from dataclasses import replace
@@ -24,6 +25,16 @@ def notepad():
 
 
 class PlanTests(unittest.TestCase):
+    def test_guarded_skill_rejects_ambiguous_effect(self):
+        args=('输入 2','Calculator.exe','Calc','计算器',[dict(method='uia',id='num2Button')],
+              'integer','CalculatorResults','2')
+        with self.assertRaises(profiles.Invalid):
+            lessons.build(*args,before='2')
+        doc=lessons.build(*args,before='0')
+        doc['workflows']['W1']['steps'].pop(0)
+        with self.assertRaises(profiles.Invalid):
+            profiles.Profile(**doc)
+
     def test_expand_and_validate(self):
         plan=calculator().compile('W001')
         self.assertEqual(plan.steps[0]['step'],'10.10')
@@ -191,6 +202,40 @@ class PortTests(unittest.TestCase):
         outcome=self.execute(calculator().compile('W002'))
         self.assertEqual(outcome.status,'SUCCESS')
         self.assertFalse(outcome.executed)
+
+    def test_guarded_skill_requires_start_value_and_observed_change(self):
+        doc=lessons.build('输入 2',self.process,self.cls,self.title,
+                          [dict(method='uia',id='num2Button')],
+                          'integer','CalculatorResults','2',exact=True,before='0')
+        plan=profiles.Profile(**doc).compile('W1')
+        for initial in ('2','3'):
+            with self.subTest(initial=initial):
+                self.display=initial
+                self.port=WindowsPort(self.w,self.d)
+                outcome=self.execute(plan)
+                self.assertEqual((outcome.status,outcome.error_code),('FAILED','E2005'))
+                self.assertFalse(outcome.executed or outcome.verified)
+                self.assertEqual(self.command,[])
+        self.display='0'
+        self.port=WindowsPort(self.w,self.d)
+        with patch.object(self.port,'eligible',side_effect=lambda *args:setattr(self,'display','2')):
+            outcome=self.execute(plan)
+            self.assertEqual((outcome.status,outcome.error_code),('FAILED','E2005'))
+            self.assertEqual(self.command,[])
+        self.display='0'
+        self.port=WindowsPort(self.w,self.d)
+        with patch.object(self.w,'click',side_effect=lambda:self.command.append('未生效点击')):
+            outcome=self.execute(plan)
+            self.assertEqual((outcome.status,outcome.error_code),('PENDING','E3002'))
+            self.assertTrue(outcome.executed)
+            self.assertFalse(outcome.verified)
+            self.assertEqual(self.command,['未生效点击'])
+        self.command.clear()
+        self.port=WindowsPort(self.w,self.d)
+        outcome=self.execute(plan)
+        self.assertEqual(outcome.status,'SUCCESS')
+        self.assertTrue(outcome.verified and outcome.executed)
+        self.assertEqual(self.command,[(260,150)])
 
     def test_notepad_input_and_no_repeat(self):
         plan=self.note()

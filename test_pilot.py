@@ -266,6 +266,7 @@ class LiveAdapterContract(unittest.TestCase):
             model.assert_not_called()
             for invalid in (dict(response,frame_id='old'),dict(response,button_id='unknown'),
                             dict(response,format='command'),dict(response,expected=''),
+                            dict(response,expected='0'),
                             dict(response,type='integer'),dict(without_format,type='command'),
                             dict(without_format,action='CLICK'),{'frame_id':'1'}):
                 with self.subTest(invalid=invalid):
@@ -297,7 +298,9 @@ class LiveAdapterContract(unittest.TestCase):
                     kind, (_, details, _) = drain(self.api)[-1]
                     self.assertEqual(kind,'result')
                     self.assertEqual(details['lesson']['verify'],'integer')
+                    self.assertEqual(details['lesson']['before'],'0')
                     self.assertIn('整数读数',details['preview'])
+                    self.assertIn('必须变化',details['preview'])
             model.return_value.learn.assert_called_with(frame,'输入 2',['num2Button'],['CalculatorResults'],20)
             save.assert_not_called()
             run.assert_not_called()

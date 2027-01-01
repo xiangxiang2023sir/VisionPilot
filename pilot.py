@@ -171,7 +171,7 @@ class Pilot:
         return hotkeys.describe(keys)
 
     def preview_lesson(self, target, name, suffix, methods, verify='manual', result_id='', expected='',
-                       *, exact=False):
+                       *, exact=False,before=None):
         self._check_target(target)
         self._draft = None
         exe, cls, title = self.describe_window(target)
@@ -181,7 +181,7 @@ class Pilot:
             match and title.casefold().endswith(match.casefold()))
         require(titles_match, '标题匹配条件必须与目标窗口一致')
         doc = lessons.build(name.strip(), exe, cls, match, deepcopy(methods),
-                            verify, result_id, expected, exact=exact)
+                            verify, result_id, expected, exact=exact,before=before)
         return self._preview(target, profiles.Profile(**doc).compile('W1'), doc)
 
     def _save(self, doc):

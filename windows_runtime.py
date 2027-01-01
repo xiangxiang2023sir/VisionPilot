@@ -118,18 +118,21 @@ class WindowsPilot(Pilot):
                 verify = 'plain'
             numeric = expected.isascii() and expected.isdecimal()
             require(verify!='integer' or numeric,'数字读数必须是非负整数')
+            label = result_item.get('label')
+            require(isinstance(label,str),'无法读取执行前的控件值')
+            value = integer_readout(label)
             if verify=='plain' and numeric:
                 # A screenshot can omit the accessibility name's local prefix.
-                label = result_item.get('label')
-                value = integer_readout(label) if isinstance(label,str) else None
                 if value is not None:
                     prefix = label.strip()[:-len(value)].strip().rstrip(':：').rstrip()
                     if prefix and all(ch.isalpha() or ch.isspace() for ch in prefix):
                         verify = 'integer'
+            before = profiles.text(value if verify=='integer' else label,80)
+            require(before!=expected,'当前读数已等于预期值，请恢复执行前的状态后重新学习')
             candidate = dict(name=task,suffix=title,methods=[dict(method='uia',id=button)],
-                             verify=verify,result_id=result,expected=expected,exact=True)
+                             verify=verify,result_id=result,expected=expected,exact=True,before=before)
             doc = lessons.build(task,exe,cls,title,candidate['methods'],candidate['verify'],
-                                result,expected,exact=True)
+                                result,expected,exact=True,before=before)
             plan = profiles.Profile(**doc).compile('W1')
             return frame, {'lesson':candidate,'preview':plan.preview()}, '学习候选已生成，请核对后保存'
         except profiles.Invalid as exc:

@@ -8,7 +8,8 @@ import hotkeys
 ROOT = Path(__file__).resolve().parent / 'Profiles'
 KEYS = {'ESC':27, 'ENTER':13, 'ADD':107, 'SUBTRACT':109, **{str(i):48+i for i in range(10)}}
 ACTIONS = {'PRESS':'key', 'INPUT':'value', 'CLICK':None, 'HOVER':None,
-           'WAIT':'ms', 'WAIT_PAGE':None, 'READ_TEXT':'equals', 'SCREENSHOT':None}
+           'WAIT':'ms', 'WAIT_PAGE':None, 'CHECK_TEXT':'equals', 'READ_TEXT':'equals',
+           'SCREENSHOT':None}
 
 
 class Invalid(ValueError):
@@ -101,8 +102,10 @@ class Plan:
                 if where=='anchor':
                     where=f"{loc['anchor']} ({loc['x']},{loc['y']})"
                 target=f"{c['name']} [{where}]"
-                if action=='READ_TEXT' and loc.get('format')=='integer':
+                if action in ('CHECK_TEXT','READ_TEXT') and loc.get('format')=='integer':
                     target+='（整数读数）'
+                if s.get('changed'):
+                    target+='（必须变化）'
             arg=next((s[k] for k in ('value','key','ms','equals') if k in s),'')
             lines.append(f"{s['step']}  {action}  {target}  {arg}".rstrip())
         return '\n'.join(lines)
@@ -119,7 +122,7 @@ def load(directory):
 class Profile:
     def __init__(self,app,pages,controls,functions,workflows):
         fields(app,'schema_version app_id name processes')
-        check(app['schema_version'] in ('0.1','0.2','0.3'),'不支持的标准版本')
+        check(app['schema_version'] in ('0.1','0.2','0.3','0.4'),'不支持的标准版本')
         identifier(app['app_id'])
         text(app['name'])
         for group in (pages,controls,functions,workflows):
@@ -132,7 +135,7 @@ class Profile:
             for item in items:text(item)
         strings(app['processes'])
         for page in pages.values():
-            fields(page,'name classes titles','exact marker' if app['schema_version']=='0.3' else '')
+            fields(page,'name classes titles','exact marker' if app['schema_version'] in ('0.3','0.4') else '')
             check(type(page.get('exact',False)) is bool,'页面 exact 必须为布尔值')
             if 'marker' in page:
                 marker=page['marker']
@@ -212,7 +215,8 @@ class Profile:
             number(s['step'],prev+1,9999)
             prev=s['step']
             if action=='TRANSITION':
-                check(allow_call and self.app['schema_version']=='0.3','换页只能出现在 0.3 流程中')
+                check(allow_call and self.app['schema_version'] in ('0.3','0.4'),
+                      '换页只能出现在 0.3 及以上流程中')
                 fields(s,'step action via page')
                 dest=identifier(s['page'])
                 via=s['via']
@@ -252,9 +256,14 @@ class Profile:
             check(action in ACTIONS,'不允许的动作')
             arg=ACTIONS[action]
             targets={'INPUT':('input',),'CLICK':('button',),'HOVER':('button',),
-                     'READ_TEXT':('text','input')}
+                     'CHECK_TEXT':('text','input'),'READ_TEXT':('text','input')}
+            guarded=allow_call and self.app['schema_version']=='0.4'
+            if action=='CHECK_TEXT':
+                check(guarded,'输入前置条件只能出现在 0.4 流程中')
             fields(s,'step action'+(' target' if action in targets else '')+
-                   (' '+arg if arg else ''))
+                   (' '+arg if arg else ''),'changed' if guarded and action=='READ_TEXT' else '')
+            if 'changed' in s:
+                check(s['changed'] is True,'changed 必须为 true')
             if action in targets:self.control(s['target'],page,targets[action])
             if arg=='key':check(s[arg] in KEYS,'不允许的键')
             if arg=='ms':number(s[arg],10,3000)
@@ -289,6 +298,17 @@ class Profile:
         route=False
         depth=0
         for i,step in enumerate(flat):
+            if step['action']=='CHECK_TEXT' or step.get('changed'):
+                start=i if step['action']=='CHECK_TEXT' else i-2
+                check(start>=0 and start+2<len(flat),'状态变化核验缺少前置条件或输入')
+                before,action,after=flat[start:start+3]
+                check(before['action']=='CHECK_TEXT' and after['action']=='READ_TEXT' and
+                      after.get('changed') and before['target']==after['target'] and
+                      before['equals']!=after['equals'], '状态变化核验需要同一读数的不同前后值')
+                check(action['action'] in ('CLICK','PRESS','INPUT','HOTKEY','CHOOSE') and
+                      all(len(m.get('sequence',[None]))==1 for m in action.get('methods',[action])),
+                      '状态变化核验需要恰好一次输入')
+                check(goal is None,'状态变化核验不能与目标跳过条件共用')
             if step['action']=='TRANSITION':
                 route=True
                 check(i>0 and flat[i-1]['action'] in ('CLICK','PRESS','HOTKEY','CHOOSE'),

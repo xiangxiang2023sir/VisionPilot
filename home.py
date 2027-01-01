@@ -3,16 +3,13 @@ import math
 import os
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from core import Halt
 from dictionary import application, LIMIT, parse
 import teach_ui
 
-BG, PAPER, INK, MUTED = '#f3f6fb', '#ffffff', '#172c47', '#506681'
-BLUE, SOFT, RED = '#2458ce', '#e7efff', '#b72236'
-FONT = 'Microsoft YaHei UI'
-ERRORS = (Halt, ValueError, OSError)
+from workspace_ui import BG, PAPER, INK, MUTED, GREEN as BLUE, DARK, SOFT, RED, FONT, NAV, Workspace
 
 
 def frame(parent, color=None, **pack):
@@ -31,7 +28,7 @@ def label(parent, title, size=10, color=INK, bold=False, **pack):
 def button(parent, title, callback, color=SOFT, **pack):
     fg = PAPER if color in (BLUE, RED) else BLUE
     item = tk.Button(parent, text=title, command=callback, bg=color, fg=fg, cursor='hand2',
-                     activeforeground=fg, activebackground=color, relief='flat', bd=0,
+                     activeforeground=fg, activebackground=DARK if color==BLUE else color, relief='flat', bd=0,
                      font=(FONT, 10, 'bold'), padx=13, pady=7, highlightthickness=1,
                      highlightbackground=color, highlightcolor=INK)
     item.pack(**pack)
@@ -47,6 +44,39 @@ def dialog(root, title):
     return box
 
 
+def present(root, box):
+    box.maxsize(root.winfo_screenwidth()-45, root.winfo_screenheight()-100)
+    box.update_idletasks()
+    w, h = box.winfo_reqwidth(), box.winfo_reqheight()
+    x = root.winfo_rootx()+(root.winfo_width()-w)//2
+    y = root.winfo_rooty()+(root.winfo_height()-h)//2
+    box.geometry(f'+{max(0,x)}+{max(0,y)}')
+    root.wait_window(box)
+
+
+def prompt(root, title, description, initial=''):
+    box = dialog(root, title)
+    answer = []
+    def done():
+        answer.append(field.get())
+        box.destroy()
+    label(box,title,13,INK,True,anchor='w',padx=22,pady=(20,6))
+    label(box,description,10,MUTED,anchor='w',padx=22,pady=(0,12))
+    area = frame(box, BG, fill='x',padx=22)
+    field = tk.Entry(area,bg=BG,fg=INK,relief='flat',insertbackground=BLUE,
+                     font=(FONT,11),width=38,selectbackground=BLUE)
+    field.pack(fill='x',padx=10,pady=10)
+    field.insert(0,initial)
+    field.select_range(0,'end')
+    field.focus_set()
+    field.bind('<Return>',lambda e:done())
+    bar = frame(box,fill='x',padx=22,pady=20)
+    button(bar,'下一步',done,BLUE,side='right')
+    button(bar,'取消',box.destroy,side='right',padx=8)
+    present(root,box)
+    return answer[0] if answer else None
+
+
 def review(root, title, summary, content, accept, image=None):
     box = dialog(root, title)
     accepted = False
@@ -58,7 +88,8 @@ def review(root, title, summary, content, accept, image=None):
 
     bar = frame(box, side='bottom', fill='x', padx=20, pady=16)
     button(bar, accept, approve, BLUE, side='right')
-    button(bar, '取消', box.destroy, side='right', padx=10)
+    if accept != '关闭':
+        button(bar, '取消', box.destroy, side='right', padx=10)
     heading = label(box, summary, 11, INK, True, padx=20, pady=14, fill='x')
     heading.configure(wraplength=min(680, root.winfo_screenwidth()-110), justify='left')
     if image:
@@ -77,8 +108,7 @@ def review(root, title, summary, content, accept, image=None):
     scroll.configure(command=detail.yview)
     detail.insert('1.0', content)
     detail.configure(state='disabled')
-    box.maxsize(root.winfo_screenwidth()-45, root.winfo_screenheight()-100)
-    root.wait_window(box)
+    present(root,box)
     return accepted
 
 
@@ -94,6 +124,18 @@ def choose(root, title, options, multiple=False, extra=None):
             box.destroy()
 
     label(box, title, 12, INK, True, padx=18, pady=14, anchor='w')
+    if not multiple and not extra and all(key in ('manual','sample','ai','rename','learn','delete')
+                                         for key,_ in options):
+        def select(key):
+            result.append(key)
+            box.destroy()
+        for key, name in options:
+            item = button(box, name, lambda k=key:select(k), fill='x', padx=20, pady=4)
+            item.configure(anchor='w', width=36, pady=12, fg=RED if key=='delete' else DARK,
+                           activebackground='#d3eee8',activeforeground=INK)
+        button(box,'取消',box.destroy,PAPER,side='right',padx=20,pady=12)
+        present(root,box)
+        return result
     bar = frame(box, fill='x', side='bottom', padx=18, pady=14)
     button(bar, '确定', pick, BLUE, side='right')
     button(bar, '取消', box.destroy, side='right', padx=10)
@@ -114,8 +156,7 @@ def choose(root, title, options, multiple=False, extra=None):
         items.bind('<Double-1>', lambda e: pick())
     items.bind('<Return>', lambda e: pick())
     items.focus_set()
-    box.maxsize(root.winfo_screenwidth()-50, root.winfo_screenheight()-100)
-    root.wait_window(box)
+    present(root,box)
     return result
 
 
@@ -127,28 +168,20 @@ class Home:
         self.in_tools = False
         self.model = [tk.StringVar(value='' if api.demo else os.getenv('VP_'+key, ''))
                       for key in ('URL', 'MODEL', 'KEY')]
-        self.status = tk.StringVar(value='请选择软件和功能。测试前会请你确认。')
-        root.title('VisionPilot    0.8.1'+('    离线演示' if api.demo else ''))
+        self.status = tk.StringVar(value='使用模拟窗口，退出后清空演示记录。' if api.demo else '测试前会请你核对目标窗口和操作。')
+        self.page = None
+        self.nav = NAV
+        self.apps, self.rows = {}, {}
+        self.last_app = None
+        root.title('VisionPilot    0.8.2'+('    离线演示' if api.demo else ''))
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f'{min(width-60,1100)}x{min(height-110,720)}')
+        scale = max(1.,float(root.tk.call('tk','scaling'))*.75)
+        root.geometry(f'{min(width-60,round(scale*1100))}x{min(height-110,round(scale*700))}')
         root.minsize(min(width-60, 750), min(height-110, 490))
         root.configure(bg=BG)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.bind('<F8>', lambda e: self.stop())
-        top = frame(root, PAPER, fill='x')
-        label(top, 'VisionPilot', 15, BLUE, True, side='left', padx=22, pady=14)
-        button(top, '停止   F8', self.stop, RED, side='right', padx=18)
-        label(top, '离线演示 · 仅本次有效' if api.demo else '本机运行', 9, MUTED, side='right')
-        self.nav = {}
-        for name in ('我的软件', '词典库', '设置'):
-            self.nav[name] = button(top, name, lambda n=name: self.safe(self.show, n), PAPER,
-                                    side='left', padx=2)
-        bottom = frame(root, PAPER, side='bottom', fill='x')
-        self.notice = tk.Label(bottom, textvariable=self.status, bg=PAPER, fg=MUTED,
-                               font=(FONT, 10), anchor='w', justify='left', padx=20, pady=10)
-        self.notice.pack(fill='x')
-        bottom.bind('<Configure>', lambda e: self.notice.configure(wraplength=max(300,e.width-50)))
-        self.body = frame(root, fill='both', expand=True, padx=24, pady=18)
+        self.view = Workspace(self)
         self.safe(self.show, '我的软件')
         root.after(35, self.poll)
 
@@ -157,6 +190,8 @@ class Home:
         return self.api.get_status()['busy']
 
     def write(self, message):
+        self.warning = isinstance(message, Exception) or str(message).startswith(
+            ('正在停止','已停止','未完成','结果待核对','请先填写'))
         self.status.set(str(message))
 
     def safe(self, fn, *args):
@@ -179,97 +214,40 @@ class Home:
             self.root.destroy()
 
     def show(self, page='我的软件'):
-        self.page = page
-        for child in self.body.winfo_children():
-            child.destroy()
-        for name, item in self.nav.items():
-            item.configure(bg=SOFT if page == name else PAPER, fg=BLUE if page == name else MUTED)
-        if page == '设置':
-            self.settings()
-            return
-        apps = self.api.book.apps()
-        if self.current not in apps:
-            self.current = next(iter(apps), None)
-        head = frame(self.body, fill='x', pady=(0, 16))
-        label(head, page, 17, INK, True, side='left')
-        if page == '我的软件':
-            button(head, '＋ 添加软件', lambda: self.safe(self.add), side='right')
-        else:
-            button(head, '导入词典', lambda: self.safe(self.install), BLUE, side='right')
-            button(head, '导出所选软件', lambda: self.safe(self.export), side='right', padx=8)
-        panel = frame(self.body, PAPER, fill='both', expand=True)
-        left = frame(panel, '#eaf0fa', side='left', fill='y')
-        label(left, '软件', 10, MUTED, True, anchor='w', padx=14, pady=12)
-        names = tk.Listbox(left, width=15, height=4, font=(FONT, 11), bg=left['bg'], fg=INK,
-                           relief='flat', bd=0, selectbackground=BLUE, selectforeground=PAPER,
-                           exportselection=False, highlightthickness=0, activestyle='none')
-        names.pack(fill='both', expand=True, padx=8, pady=(0,10))
-        for idx, (key, name) in enumerate(apps.items()):
-            names.insert('end', '  '+name)
-            if key == self.current:
-                names.selection_set(idx)
-                names.see(idx)
-        right = frame(panel, fill='both', expand=True, padx=18, pady=16)
-        bar = frame(right, fill='x', pady=(0,12))
-        if page == '我的软件':
-            button(bar, '＋ 学习新功能', lambda: self.safe(self.learn), side='right')
-            actions = frame(right, fill='x', side='bottom', pady=(12,0))
-            button(actions, '测试功能', lambda: self.safe(self.test), BLUE, side='right')
-            button(actions, '更多…', lambda: self.safe(self.more), PAPER, side='right', padx=6)
-            hint = label(actions, '', 9, MUTED, side='left')
-        else:
-            tip = label(right, '导入后需在本机测试。仅本机功能不会导出。', 9, MUTED,
-                        side='bottom', fill='x', pady=(12,0))
-            tip.configure(wraplength=460, justify='left')
-        title = label(bar, '', 13, INK, True, side='left')
-        style = ttk.Style()
-        style.configure('Words.Treeview', font=(FONT, 10), rowheight=max(38, int(27*float(self.root.tk.call('tk','scaling')))),
-                        background=PAPER, fieldbackground=PAPER, foreground=INK, borderwidth=0)
-        style.map('Words.Treeview', background=[('selected', SOFT)], foreground=[('selected', BLUE)])
-        scroll = ttk.Scrollbar(right)
-        scroll.pack(side='right', fill='y')
-        tree = ttk.Treeview(right, columns=('name','source','state'), show='headings',
-                            selectmode='browse', style='Words.Treeview', height=4, yscrollcommand=scroll.set)
-        tree.pack(fill='both', expand=True)
-        scroll.configure(command=tree.yview)
-        for col, name, width in (('name','功能名称',205),('source','来源',72),
-                                 ('state','本机测试' if page=='我的软件' else '分享范围',105)):
-            tree.heading(col, text=name, anchor='w')
-            tree.column(col, width=width, minwidth=50, anchor='w')
-
-        def select(event=None):
-            if tree.selection():
-                self.skill = tree.selection()[0]
-                row = self.rows[self.skill]
-                if page == '我的软件':
-                    hint.configure(text='测试时填写文字' if row['parameters'] else '无需填写参数')
-
-        def load(event=None):
-            if not names.curselection() or self.busy:
-                return
-            self.current = list(apps)[names.curselection()[0]]
+        page_changed = page != self.page
+        if page != '设置':
+            self.apps = self.api.book.apps()
+            if self.current not in self.apps:
+                self.current = next(iter(self.apps), None)
             self.rows = {r['id']:r for r in self.api.list_skills(self.current)}
-            title.configure(text=apps[self.current][:12]+'  ·  '+str(len(self.rows))+' 项')
-            tree.delete(*tree.get_children())
-            for key, row in self.rows.items():
-                state = '已验证' if row['verified'] else '待测试'
-                if page == '词典库':
-                    state = '可导出' if row['portable'] else '仅本机'
-                    if row['omits_anchor']:
-                        state = '不含坐标'
-                tree.insert('', 'end', iid=key, values=(row['name'], row['source'], state))
             if self.skill not in self.rows:
                 self.skill = next(iter(self.rows), None)
-            if self.skill:
-                tree.selection_set(self.skill)
-                tree.see(self.skill)
-                select()
-            elif page == '我的软件':
-                hint.configure(text='先学习一个功能')
+        self.page = page
+        self.view.reset(page_changed, self.current != self.last_app)
+        self.last_app = self.current
 
-        tree.bind('<<TreeviewSelect>>', select)
-        names.bind('<<ListboxSelect>>', lambda e: self.safe(load))
-        load()
+    def command(self, action, key=None):
+        if action == 'stop':
+            self.stop()
+            return
+        if self.busy or self.in_tools:
+            return
+        if action == 'page':
+            self.safe(self.show, key)
+        elif action == 'app':
+            self.current = key
+            self.safe(self.show, self.page)
+        elif action in ('test','more') and key in self.rows:
+            self.skill = key
+            self.safe(self.test if action == 'test' else self.more)
+        elif action == 'status':
+            review(self.root, '运行状态', '当前提示', self.status.get(), '关闭')
+        else:
+            actions = {'learn':self.learn, 'add':self.add, 'logs':self.logs,
+                       'import':self.install, 'export':self.export, 'tools':self.tools,
+                       'trial':lambda:self.tools(True)}
+            if action in actions:
+                self.safe(actions[action])
 
     def windows(self, app=None):
         options = []
@@ -301,7 +279,7 @@ class Home:
             return
         exe, cls, title = self.api.describe_window(target)
         key = application(exe, cls, title)
-        name = simpledialog.askstring('添加软件', '显示名称', initialvalue=self.api.book.apps().get(key, exe[:-4]))
+        name = prompt(self.root, '添加软件', '显示名称', initial=self.api.book.apps().get(key, exe[:-4]))
         if name:
             self.current = self.api.book.register(target, name)
             self.show()
@@ -317,7 +295,7 @@ class Home:
             options.append(('delete','删除这个功能'))
         choice = choose(self.root, row['name'], options)
         if choice == ['rename']:
-            name = simpledialog.askstring('更改显示名称', '新名称', initialvalue=row['name'])
+            name = prompt(self.root, '更改显示名称', '新名称', initial=row['name'])
             if name:
                 self.api.book.rename(key, name)
         elif choice == ['delete'] and messagebox.askyesno('删除功能', '确认删除「'+row['name']+'」？'):
@@ -336,7 +314,7 @@ class Home:
             return
         params = {}
         if row['parameters']:
-            value = simpledialog.askstring('测试功能', '输入本次使用的文字')
+            value = prompt(self.root, '测试功能', '输入本次使用的文字')
             if not value:
                 return
             params['text'] = value
@@ -378,7 +356,7 @@ class Home:
             self.show('设置')
             self.write('请先填写视觉服务地址和模型名称，或改用手动学习。')
             return
-        task = simpledialog.askstring('AI 学习', '描述一个操作和预期结果，例如“清零后显示 0”')
+        task = prompt(self.root, 'AI 学习', '描述一个操作和预期结果，例如“清零后显示 0”')
         if task and task.strip():
             self.api.capture(target)
             self.task = task.strip()
@@ -397,6 +375,7 @@ class Home:
     def saved(self, key):
         self.skill = key
         self.show()
+        self.view.reveal(key)
         self.write('功能已保存。请在正确的起始页面测试。')
 
     def poll(self):
@@ -460,6 +439,8 @@ class Home:
             self.current = software
             self.skill = None
             self.show()
+            imported = next((k for k,r in self.rows.items() if r['source'] == '导入'), None)
+            self.view.reveal(imported)
             self.write('已导入，请核对功能并逐项测试。')
 
     def export(self):
@@ -486,27 +467,6 @@ class Home:
 
     def credentials(self):
         return tuple(v.get().strip() for v in self.model)
-
-    def settings(self):
-        label(self.body, '设置', 17, INK, True, anchor='w', pady=(0,12))
-        tools = frame(self.body, side='bottom', fill='x', pady=(14,0))
-        button(tools, '高级工具', lambda: self.safe(self.tools), side='right')
-        button(tools, '运行日志', lambda: self.safe(self.logs), side='right', padx=8)
-        if not self.api.demo:
-            button(tools, '本地自测', lambda: self.safe(self.tools, True), side='right')
-        card = frame(self.body, PAPER, fill='both', expand=True)
-        label(card, '视觉模型  ·  可选', 12, INK, True, anchor='w', padx=20, pady=(16,4))
-        if self.api.demo:
-            label(card, '演示模式使用模拟窗口，不连接模型，不操作电脑。', color=MUTED, anchor='w', padx=20)
-            return
-        label(card, '仅本次运行有效。手动学习和本地测试无需填写。', color=MUTED, anchor='w', padx=20)
-        for i, name in enumerate(('完整接口地址', '模型名称', 'API Key')):
-            line = frame(card, fill='x', padx=20, pady=7)
-            field = label(line, name, side='left')
-            field.configure(width=13)
-            ttk.Entry(line, textvariable=self.model[i], show='*' if i==2 else '',
-                      font=(FONT,11)).pack(fill='x', expand=True, ipady=4)
-        label(card, '接口地址以 /chat/completions 结尾。', color=MUTED, anchor='w', padx=20)
 
     def logs(self):
         logs = '\n'.join(row['message'] for row in self.api.get_logs())

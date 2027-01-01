@@ -1,7 +1,8 @@
 """Replay the reported Tk layout order and exercise the controller without real input."""
 import importlib.util
 import sys
-import threading
+import os
+from windows_runtime import WindowsPilot
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock,patch
@@ -24,7 +25,8 @@ class TrialTests(unittest.TestCase):
     def setUp(self):
         self.ui=controller()
         self.ui.tk.TclError=RuntimeError
-        self.win=w=self.ui.win
+        self.win=w=MagicMock()
+        w.pid.return_value=os.getpid()
         w.pressed.return_value=False
         w.ancestor.return_value=300
         w.box_of.return_value=RECT
@@ -42,13 +44,14 @@ class TrialTests(unittest.TestCase):
         a.root=MagicMock()
         a.finish=MagicMock()
         a.write=MagicMock()
-        a.cancel=threading.Event()
+        a.api=WindowsPilot(w)
+        a.api.begin_trial()
         self.entry=e=MagicMock()
         e.focus_get.return_value=None
         e.get.return_value=''
         self.layout(True,129,250,424,53)
         self.observed={'focus':False,'result':None}
-        a.steps=self.ui.TrialSteps(e,self.observed,a.write)
+        a.steps=a.api.trial_steps(e,self.observed,a.write)
 
     def layout(self,mapped,x,y,w,h):
         self.entry.winfo_ismapped.return_value=mapped
@@ -125,7 +128,7 @@ class TrialTests(unittest.TestCase):
 
     def test_stop_during_layout(self):
         self.tick(0)
-        self.app.cancel.set()
+        self.app.api.stop()
         self.tick(.1)
         self.assertFalse(self.actions())
         self.assertEqual(self.app.finish.call_args.args[0],'fail')

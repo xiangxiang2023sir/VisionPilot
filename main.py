@@ -1,35 +1,25 @@
 """VisionPilot Windows desktop controller."""
 import os
 import sys
-import subprocess
-import threading
 import time
-import queue
 import math
 import json
 from dataclasses import asdict
-from pathlib import Path
-
-if sys.platform!='win32':
-    raise SystemExit('桌面程序需要 Windows 10/11。跨平台逻辑测试请运行 python -m unittest -v')
-import desktop as win
-win.dpi()
+import pilot
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
-from core import Search,Halt,require,keyword
-from vision import Model
-import playback
-import engine
+from core import Halt,require,keyword
 import profile_ui
 import teach_ui
-from windows_port import WindowsPort,anchor_config
-from trial import open_trial,TrialSteps
+from trial import open_trial
 
 class App:
-    def __init__(self,root):
+    def __init__(self,root,api):
+        self.api=api
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.5.0')
-        W,H=win.metrics(0),win.metrics(1)
+        if api.demo:root.bind('<F8>',lambda _:self.stop())
+        root.title('VisionPilot   /   Windows 视觉操作台   0.5.1'+('    [离线演示]' if api.demo else ''))
+        W,H=root.winfo_screenwidth(),root.winfo_screenheight()
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
         root.configure(bg='#ecf1f7')
@@ -43,17 +33,15 @@ class App:
         style.configure('Stop.TButton',foreground='#a6312b')
         style.configure('TEntry',padding=5,fieldbackground='white')
         style.configure('TCombobox',padding=5)
-        self.events=queue.Queue()
         self.busy=False
         self.frame=self.selection=self.result_target=self.trial=None
         self.photo=None
-        self.cancel=threading.Event()
         self.entries=[]
         self.term=tk.StringVar(value='三体')
-        self.url=tk.StringVar(value=os.getenv('VP_URL',''))
-        self.name=tk.StringVar(value=os.getenv('VP_MODEL',''))
-        self.key=tk.StringVar(value=os.getenv('VP_KEY',''))
-        self.status=tk.StringVar(value='先运行本地自测，无需联网')
+        self.url=tk.StringVar(value='' if api.demo else os.getenv('VP_URL',''))
+        self.name=tk.StringVar(value='' if api.demo else os.getenv('VP_MODEL',''))
+        self.key=tk.StringVar(value='' if api.demo else os.getenv('VP_KEY',''))
+        self.status=tk.StringVar(value='离线演示 · 不会操作真实桌面' if api.demo else '先运行本地自测，无需联网')
         top=tk.Frame(root,bg='#15334b',padx=14,pady=9)
         top.pack(fill='x')
         tk.Label(top,text='VisionPilot',font=('Segoe UI',15,'bold'),fg='white',bg='#15334b').pack(side='left')
@@ -77,7 +65,7 @@ class App:
         self.button(row,'AI 单步预览',lambda:self.begin('preview'))
         self.button(row,'AI 自动搜索',lambda:self.begin('auto'),True)
         row=self.row()
-        self.button(row,'人工示教…',lambda:teach_ui.open_panel(self,win),True)
+        self.button(row,'人工示教…',lambda:teach_ui.open_panel(self),True)
         self.button(row,'移动到选点',lambda:self.begin('move'))
         self.button(row,'点击选点',lambda:self.begin('focus'))
         self.button(row,'输入搜索词',lambda:self.begin('type'))
@@ -97,7 +85,8 @@ class App:
         self.canvas.bind('<Configure>',lambda e:self.draw())
         self.canvas.bind('<Button-1>',self.pick)
         self.refresh()
-        self.write('选窗口后获取截图，单击预览图选点。手动操作会切换前台窗口。')
+        self.write('离线演示 · 请选择模拟窗口，体验配置流程和人工示教。示教仅保存在内存。'
+                   if api.demo else '选窗口后获取截图，单击预览图选点。手动操作会切换前台窗口。')
         root.protocol('WM_DELETE_WINDOW',self.close)
         root.after(35,self.poll)
 
@@ -109,15 +98,18 @@ class App:
     def button(self,row,label,func,primary=False):
         b=ttk.Button(row,text=label,command=func,style='Primary.TButton' if primary else 'TButton')
         b.pack(side='left',padx=2)
-        self.entries.append(b)
+        if self.api.demo and label not in ('刷新窗口','获取截图','配置流程…','人工示教…','清空预览'):
+            b.configure(state='disabled')
+        else:
+            self.entries.append(b)
 
     def close(self):
-        self.cancel.set()
+        self.api.stop()
         self.root.destroy()
 
     def stop(self):
         if self.busy:
-            self.cancel.set()
+            self.api.stop()
             self.status.set('已请求停止，丢弃后续指令')
 
     def reset(self):
@@ -133,7 +125,9 @@ class App:
     def refresh(self):
         if self.busy:return
         self.reset()
-        self.windows,labels=win.listing()
+        items=self.api.list_windows()
+        self.windows=[item['target'] for item in items]
+        labels=[item['label'] for item in items]
         self.combo.set('')
         self.combo['values']=labels
         matches=[i for i,t in enumerate(self.windows) if '腾讯视频' in t[2]]
@@ -144,12 +138,12 @@ class App:
 
     def launch(self):
         path=filedialog.askopenfilename(title='选择已安装且信任的程序',filetypes=[('应用程序','*.exe')])
-        if not path or Path(path).suffix.lower()!='.exe':return
+        if not path:return
         try:
-            subprocess.Popen([path],cwd=str(Path(path).parent))
+            self.api.open_app(path,confirmed=True)
             self.write('已请求启动，请等待软件打开后刷新并核对窗口。')
             self.root.after(2000,self.refresh)
-        except OSError:
+        except (Halt,OSError):
             self.write('应用启动失败，请手动打开并刷新窗口。')
 
     def settings(self):
@@ -169,7 +163,9 @@ class App:
         c.delete('all')
         w,h=c.winfo_width(),c.winfo_height()
         if not self.frame:
-            c.create_text(w//2,h//2,text='点击「本地自测」检查鼠标和中文输入\n或选择一个窗口，点击「获取截图」',
+            welcome=('离线演示 · 选择计算器或记事本\n点击「获取截图」或「配置流程」' if self.api.demo
+                     else '点击「本地自测」检查鼠标和中文输入\n或选择一个窗口，点击「获取截图」')
+            c.create_text(w//2,h//2,text=welcome,
                           justify='center',fill='#c6d9e6',font=('Microsoft YaHei UI',12))
             return
         if min(w,h)<5:return
@@ -196,7 +192,7 @@ class App:
         self.draw()
         self.write(f'选中窗口坐标 ({x}, {y})，尚未点击。')
         try:
-            locator=anchor_config(win,self.result_target[0],self.frame,self.selection)
+            locator=self.api.anchor(self.result_target,self.frame,self.selection)
             self.write('locator · '+json.dumps(locator,separators=(',',':')))
         except (Halt,AttributeError):
             self.write('无法确认当前布局，未生成坐标参数')
@@ -205,10 +201,10 @@ class App:
         if self.busy:return
         self.reset()
         self.prepare('test')
-        self.desk=None
+        self.api.begin_trial()
         try:
             self.trial,entry,self.observed=open_trial(self.root)
-            self.steps=TrialSteps(entry,self.observed,self.write)
+            self.steps=self.api.trial_steps(entry,self.observed,self.write)
             self.trial_deadline=time.monotonic()+4
             self.root.after(40,self.trial_tick)
         except (Halt,tk.TclError) as exc:
@@ -219,7 +215,7 @@ class App:
         try:
             now=time.monotonic()
             steps=self.steps
-            require(not self.cancel.is_set() and not win.pressed(0x77),'用户停止')
+            require(not self.api.get_status()['stopping'] and not self.api.stop_pressed(),'用户停止')
             require(self.trial.winfo_exists(),'练习窗口已关闭')
             if now>=self.trial_deadline:
                 detail=steps.stage
@@ -228,23 +224,20 @@ class App:
                 raise Halt(f'本地自测超时 · {detail}')
             if steps.stage=='布局':
                 if self.trial.winfo_viewable() and self.trial.winfo_width()>1 and self.trial.winfo_height()>1:
-                    hwnd=win.ancestor(self.trial.winfo_id(),win.GA_ROOT)
-                    if hwnd and steps.stable(win.box_of(hwnd)):
-                        self.target=(hwnd,os.getpid(),'本地输入测试')
-                        self.desk=win.Desktop(self.target,self.cancel)
+                    hwnd,bounds=self.api.trial_bounds(self.trial.winfo_id())
+                    if hwnd and steps.stable(bounds):
                         self.trial.lift()
-                        win.activate(hwnd)
+                        self.target=self.api.activate_trial(hwnd)
                         steps.stage='激活'
                         self.trial_deadline=now+2
                         self.write(f'本地测试 · 客户区与输入框 {steps.geometry}')
             elif steps.stage=='激活':
-                if win.foreground()==self.target[0]:
-                    self.desk.arm()
+                if self.api.arm_trial():
                     steps.stage='点击'
                     steps.ready_at=now+.3
                     self.trial_deadline=now+6
             else:
-                result=steps.tick(self.desk,now,self.trial_deadline)
+                result=self.api.tick_trial(steps,now,self.trial_deadline)
                 if result is not None:
                     self.finish('result',(result,{},'本地测试结束'))
                     return
@@ -257,7 +250,7 @@ class App:
     def forget(self):
         if self.busy:return
         try:
-            playback.profile_path().unlink(missing_ok=True)
+            self.api.forget_player()
             self.reset()
             self.write('本机播放键记忆已删除')
         except (OSError,Halt):
@@ -272,21 +265,19 @@ class App:
             term=keyword(self.term.get()) if mode in ('type','preview','auto') else ''
             model=None
             if mode=='identify':
-                model=Model(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())
+                model=(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())
                 require(self.frame and target==self.result_target,'请先获取并检查播放窗口截图')
                 if not messagebox.askokcancel('仅识别播放键',
-                    f'将当前预览截图发送至 {model.url}，仅建议按钮位置。\n请确认画面没有敏感信息。本次不会点击或保存记忆。'):
+                    f'将当前预览截图发送至 {model[0]}，仅建议按钮位置。\n请确认画面没有敏感信息。本次不会点击或保存记忆。'):
                     return
-            elif mode in ('play','pause'):
-                playback.load()
             elif mode in ('preview','auto'):
-                model=Model(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())
+                model=(self.url.get().strip(),self.name.get().strip(),self.key.get().strip())
                 require(self.frame and target==self.result_target,'请先获取并检查目标截图')
                 desc='仅判断一步，不执行动作' if mode=='preview' else '将自动点击、输入和提交搜索，模型可能误点'
                 if not messagebox.askokcancel('确认本次视觉任务',
-                    f'{target[2][:90]}\n搜索词  {term}\n{desc}。\n\n当前及后续窗口客户区截图、搜索词和操作历史将发送至\n{model.url}\n\n请确保窗口无敏感信息。运行中不要移动鼠标，按住 F8 停止。'):
+                    f'{target[2][:90]}\n搜索词  {term}\n{desc}。\n\n当前及后续窗口客户区截图、搜索词和操作历史将发送至\n{model[0]}\n\n请确保窗口无敏感信息。运行中不要移动鼠标，按住 F8 停止。'):
                     return
-            elif mode!='capture':
+            elif mode not in ('capture','play','pause'):
                 require(self.frame and self.selection and self.result_target==target,'请先截图并在图中选点')
                 if mode in ('type','enter'):
                     desc='输入“'+term+'”' if mode=='type' else '发送回车'
@@ -299,124 +290,33 @@ class App:
     def prepare(self,mode):
         self.busy=True
         self.mode=mode
-        self.cancel=threading.Event()
-        self.status.set('正在操作，请勿移动鼠标 · 按住 F8 停止')
+        self.status.set('演示执行中 · 本窗口按 F8 停止' if self.api.demo else '正在操作，请勿移动鼠标 · 按住 F8 停止')
         for widget in self.entries:widget.configure(state='disabled')
         self.combo.configure(state='disabled')
 
     def start(self,mode,target,term,model,frame,area):
-        self.prepare(mode)
+        if mode=='capture':
+            self.api.capture(target)
+        else:
+            self.api.operate(mode,target,term=term,vision=model,frame=frame,area=area,confirmed=True)
         self.target=target
-        self.desk=win.Desktop(target,self.cancel)
-        if win.minimized(target[0]):win.show(target[0],9)
-        win.activate(target[0])
-        threading.Thread(target=self.work,args=(mode,term,model,frame,area),daemon=True).start()
+        self.prepare(mode)
 
-    def work(self,mode,term,model,frame,area):
-        desk=self.desk
-        def log(line):self.events.put(('log',line))
-        clicked=False
-        port=None
-        try:
-            desk.start()
-            end=time.monotonic()+90
-            if mode=='profile':
-                # The worker guards each input and every wait. Avoid racing the
-                # UI's mouse-button polling with native input dispatch.
-                desk.active=False
-                port=WindowsPort(win,desk)
-                outcome=engine.run(model,port,log)
-                self.events.put(('profile',(outcome,port.frame)))
-                return
-            if mode in ('play','pause'):
-                goal=playback.PLAY if mode=='play' else playback.PAUSE
-                result=playback.run(desk,goal,playback.load(),log)
-                clicked=desk.manual_sent
-            elif mode=='remember':
-                desk.check_player()
-                anchor,icon=playback.landmark(frame,area)
-                fresh=desk.capture()
-                frame.check_geometry(fresh,time.monotonic())
-                box,visible=playback.locate(fresh,anchor)
-                require(visible==icon,'图标已改变，请重新截图确认')
-                playback.clock(fresh,box)
-                desk.guard()
-                playback.save(anchor)
-                result=(fresh,{},'已记住播放键 · 可用播放或暂停，无需模型')
-            elif model:
-                request_model=model.identify if mode=='identify' else model
-                def decide(*args):
-                    # A late HTTP response can never directly dispatch an action.
-                    reply=queue.Queue()
-                    def request():
-                        try:reply.put((True,request_model(*args)))
-                        except Exception as error:reply.put((False,error))
-                    limit=time.monotonic()+args[-1]
-                    threading.Thread(target=request,daemon=True).start()
-                    while True:
-                        desk.guard()
-                        require(time.monotonic()<limit,'视觉请求超时，停止后续动作')
-                        try:ok,value=reply.get(timeout=.05)
-                        except queue.Empty:continue
-                        if not ok:raise value
-                        return value
-                if mode=='identify':
-                    desk.check_player()
-                    frame.check_geometry(desk.capture(),time.monotonic())
-                    box,icon=playback.suggestion(frame,decide(frame,20))
-                    result=(frame,{'box_px':box},f'候选 {icon} · 请核对选点后点「记住播放键」')
-                else:
-                    result=Search(term,log).run(desk,decide,mode=='preview')
-            else:
-                if mode!='capture':
-                    op='manual_click' if mode=='focus' else mode
-                    report=desk.perform(frame,op,area,term,end)
-                    clicked=op=='manual_click'
-                    if clicked:
-                        log((report or '手动选点')+' · 已发出一次点击，结果待核实')
-                    desk.delay(.55)
-                result=(desk.capture(),{'box_px':area} if mode!='capture' else {},
-                        '截图已更新' if mode=='capture' else '已发出手动动作，请检查新截图')
-            desk.guard()
-            if clicked and desk.layer_focused:
-                log(f'只读复查 · 原播放组件曾接收焦点 HWND 0x{desk.readback_layer:X}')
-            event='click_preview' if clicked else 'result'
-            if clicked and mode in ('play','pause'):
-                event='playback_verified'
-            self.events.put((event,result))
-        except Exception as exc:
-            reason=str(exc) if isinstance(exc,Halt) else '异常，已停止 · '+type(exc).__name__
-            if mode=='profile':
-                sent=bool(port and port.sent)
-                state='PENDING' if sent else ('STOPPED' if self.cancel.is_set() else 'FAILED')
-                result=engine.Result(state,0,'CHECK_PAGE','',sent,False,0,
-                                     'E3002' if sent else 'E1002',reason)
-                self.events.put(('profile',(result,None)))
-                return
-            sent=clicked or (mode in ('play','pause') and desk.manual_sent)
-            self.events.put(('click_pending' if sent else 'fail',reason))
+    def profile_started(self,target):
+        self.target=target
+        self.prepare('profile')
 
     def poll(self):
-        if self.busy:
-            if win.pressed(0x77):self.cancel.set()
-            if self.desk and self.desk.active and not self.cancel.is_set():
-                try:self.desk.guard()
-                except Halt as exc:
-                    if self.desk.active:
-                        self.write(exc)
-                        self.stop()
-        try:
-            while True:
-                kind,data=self.events.get_nowait()
-                if kind=='log':self.write(data)
-                else:self.finish(kind,data)
-        except queue.Empty:pass
+        for kind,data in self.api.poll():
+            if kind=='log':self.write(data)
+            else:self.finish(kind,data)
         self.root.after(35,self.poll)
 
     def finish(self,kind,data):
         self.busy=False
         for widget in self.entries:widget.configure(state='normal')
         self.combo.configure(state='readonly')
+        cancelled=self.api.get_status()['stop_requested']
         if kind=='profile':
             outcome,frame=data
             self.reset()
@@ -424,7 +324,7 @@ class App:
             self.status.set(outcome.status+' · '+outcome.message)
             if outcome.status in ('READY','SUCCESS','ALREADY_DONE') or (
                     outcome.status=='PENDING' and outcome.action=='SCREENSHOT' and
-                    frame is not None and not self.cancel.is_set() and outcome.error_code=='E3002'):
+                    frame is not None and not cancelled and outcome.error_code=='E3002'):
                 if frame:
                     self.frame=frame
                     self.photo=tk.PhotoImage(data=frame.png(),format='png')
@@ -433,11 +333,6 @@ class App:
                     self.draw()
                 self.root.lift()
             return
-        if self.cancel.is_set():
-            if kind in ('click_preview','playback_verified'):
-                kind,data='click_pending','复查已停止'
-            elif kind!='click_pending':
-                kind,data='fail','已停止，未继续执行'
         if kind=='click_pending':
             self.status.set('已点击一次 · 结果待确认，勿重复点击')
             self.write('click_pending · 点击已发出，未能确认结果，请先核对状态，勿重复点击 · '+data)
@@ -449,8 +344,6 @@ class App:
         if kind=='click_preview':
             frame,info,_=data
             self.write('click_preview · 已取得点击后的截图，实际结果待核实')
-            if self.desk.readback_layer:
-                info={}  # A player toggle may now mean the opposite action.
             kind,data='result',(frame,info,'已点击一次 · 请核对新截图，勿盲目重试')
         if self.mode=='test':
             if kind=='result':
@@ -459,6 +352,7 @@ class App:
                 else:data=(data[0],{},'本地自测通过 · 点击、三体、回车')
             if self.trial and self.trial.winfo_exists():self.trial.destroy()
             self.trial=self.steps=None
+            self.api.end_trial(kind=='result',data[2] if kind=='result' else data)
         if kind=='fail':
             self.status.set('已停止 · 请查看下方记录')
             self.write(data)
@@ -477,6 +371,15 @@ class App:
             self.root.focus_force()
 
 if __name__=='__main__':
+    if sys.argv[1:]==['--demo'] or os.getenv('VISIONPILOT_DEMO')=='1':
+        from demo import DemoPilot
+        api=DemoPilot()
+    elif sys.argv[1:]:
+        raise SystemExit('用法 python main.py [--demo]')
+    elif sys.platform=='win32':
+        api=pilot.windows()
+    else:
+        raise SystemExit('真实桌面需要 Windows 10/11。离线界面请运行 python main.py --demo')
     ui=tk.Tk()
-    App(ui)
+    App(ui,api)
     ui.mainloop()

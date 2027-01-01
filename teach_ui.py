@@ -1,18 +1,15 @@
 """Local teaching dialog. No background key capture and no global hooks."""
 import queue
 import threading
-import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-import hotkeys
-import lessons
-import profiles
+import sys
 from core import Halt, require
-from windows_port import Probe, executable, anchor_config
 
 
-def open_panel(app,win):
+def open_panel(app):
+    api=app.api
     index=app.combo.current()
     if app.busy:return
     if not 0<=index<len(app.windows):
@@ -21,11 +18,7 @@ def open_panel(app,win):
     target=app.windows[index]
     hwnd,pid,_=target
     try:
-        require(win.pid(hwnd)==pid and win.visible(hwnd),'窗口已退出，请刷新')
-        exe=executable(win,pid)
-        cls=win.window_class(hwnd)
-        title=win.window_title(hwnd)
-        require(cls and title,'无法核对窗口身份')
+        exe,cls,title=api.describe_window(target)
     except (Halt,OSError) as exc:
         app.write(exc)
         return
@@ -33,13 +26,13 @@ def open_panel(app,win):
     anchor=point=None
     if app.frame and app.selection and app.result_target==target:
         try:
-            anchor=anchor_config(win,hwnd,app.frame,app.selection)
+            anchor=api.anchor(target,app.frame,app.selection)
             point=app.frame.pos(app.selection)
         except (Halt,AttributeError):
             pass
 
     panel=tk.Toplevel(app.root)
-    panel.title('VisionPilot   /   人工示教')
+    panel.title('VisionPilot   /   人工示教'+('   [离线演示]' if api.demo else ''))
     panel.transient(app.root)
     panel.configure(bg='#ecf1f7')
     body=ttk.Frame(panel,padding=14)
@@ -79,17 +72,15 @@ def open_panel(app,win):
     capture=ttk.Entry(f,textvariable=shown,state='readonly',width=31)
     capture.pack(side='left',fill='x',expand=True)
     def update_keys():
-        shown.set(hotkeys.describe(keys) or '点击这里录入，最多 8 组')
+        shown.set(api.describe_keys(keys) or '点击这里录入，最多 8 组')
         capture.xview_moveto(1)
     def pressed(e):
         if e.keycode in down:return 'break'
         down.add(e.keycode)
         try:
-            # Windows Tk reports Alt as 0x20000. Mod1 can reflect Num Lock.
-            masks={16:1,17:4,18:0x20000}
-            chord=hotkeys.from_event(e.keycode,lambda k:bool(e.state & masks.get(k,0)) or win.pressed(k))
+            sym=e.keysym if api.demo and sys.platform!='win32' else None
+            chord=api.record_chord(keys,e.keycode,e.state,sym)
             if chord:
-                hotkeys.validate(keys+[chord])
                 keys.append(chord)
                 update_keys()
                 hint.set('请核对按键顺序。录入框不会向目标发送快捷键。')
@@ -147,27 +138,18 @@ def open_panel(app,win):
         expected.configure(state='normal' if active else 'disabled')
     verify.bind('<<ComboboxSelected>>',verification)
     verification()
-    hint=tk.StringVar(value='需要按钮或读数时点「读取控件」。标题后缀和核验值会保存在本机。')
+    hint=tk.StringVar(value='演示示教仅在本次运行中有效。' if api.demo else '需要按钮或读数时点「读取控件」。标题后缀和核验值会保存在本机。')
     ttk.Label(body,textvariable=hint,wraplength=570).pack(anchor='w',pady=6)
-
-    def identify():
-        require(win.pid(hwnd)==pid and win.window_class(hwnd)==cls,'窗口已改变，请重新示教')
 
     def scan():
         pending=queue.Queue()
         scan_button.configure(state='disabled')
         hint.set('正在读取当前窗口的按钮和文字控件编号…')
         def work():
-            probe=None
             try:
-                identify()
-                probe=Probe()
-                data=probe.query(hwnd,'@catalog',identify,time.monotonic()+6)
-                pending.put(lessons.catalog(data['items'],point))
+                pending.put(api.list_controls(target,point))
             except Exception:
                 pending.put(None)
-            finally:
-                if probe:probe.close()
         def poll():
             try:items=pending.get_nowait()
             except queue.Empty:
@@ -190,10 +172,7 @@ def open_panel(app,win):
     scan_button=button(buttons.master,'读取控件',scan)
     def save(test):
         try:
-            identify()
             ending=suffix.get().strip()
-            require(ending and win.window_title(hwnd).casefold().endswith(ending.casefold()),
-                    '标题后缀必须与目标窗口匹配')
             selected={}
             if keys:
                 selected[labels[0]]=dict(action='HOTKEY',sequence=keys.copy(),
@@ -201,26 +180,31 @@ def open_panel(app,win):
             if buttons.current()>0:
                 selected[labels[1]]=dict(method='uia',id=buttons.get())
             if by_point.get():
-                require(anchor and anchor_config(win,hwnd,app.frame,app.selection)==anchor,
+                require(anchor and api.anchor(target,app.frame,app.selection)==anchor,
                         '窗口布局改变，请重新截图选点')
                 selected[labels[2]]=anchor
             methods=[selected[k] for k in order.get(0,'end') if k in selected]
             require(methods,'请先录入快捷键或选择一种点击方式')
             if verify.current()>=2:
                 require(result.current()>0 and expected.get(),'请选择读数控件并填写右侧预期值')
-            doc=lessons.build(name.get().strip(),exe,cls,ending,methods,
+            plan=api.preview_lesson(target,name.get().strip(),ending,methods,
                     ('manual','selection','plain','integer')[verify.current()],result.get(),expected.get())
-            plan=profiles.Profile(**doc).compile('W1')
             action='保存并执行一次' if test else '仅保存，不执行'
-            if not messagebox.askokcancel(action,f'{exe} · {plan.name}\n\n{plan.preview()}\n\n{action}？',
+            if not messagebox.askokcancel(action,f"{exe} · {plan['name']}\n\n{plan['preview']}\n\n{action}？",
                                           parent=panel):return
-            lessons.save(doc)
+            if test:
+                panel.grab_release()
+                panel.withdraw()
+            api.teach(plan['ticket'],confirmed=True,run=test)
         except (ValueError,Halt,OSError) as exc:
+            if test:
+                panel.deiconify()
+                panel.grab_set()
             hint.set(str(exc))
             return
         panel.destroy()
-        app.write('已保存「'+plan.name+'」，在「配置流程」中可执行或删除。')
-        if test:app.start('profile',target,'',plan,None,None)
+        app.write('已保存「'+plan['name']+'」，在「配置流程」中可执行或删除。')
+        if test:app.profile_started(target)
 
     bottom=row()
     button(bottom,'取消',panel.destroy)

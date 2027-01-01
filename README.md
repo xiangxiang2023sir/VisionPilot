@@ -1,6 +1,14 @@
-# VisionPilot 0.5.0 · Windows 视觉操作台
+# VisionPilot 0.5.1 · Windows 视觉操作台
 
 支持本地配置流程、手动选点、受限的 AI 搜索，以及腾讯视频播放键的本地记忆和状态复核。没有引入 Windows-MCP。手动模式和本地自测均不需要网络或 API Key。
+
+## 0.5.1 前端开发与离线演示
+
+**只想体验界面或开发前端，请双击 Demo.bat**，也可以运行 `python main.py --demo`。界面标题标有「离线演示」，可以在模拟计算器和记事本上体验配置流程、模拟截图和示教。不会启动真实应用、发送系统输入、调用模型或改动本机示教。演示记录退出即清空。
+
+真实操作仍然双击 **Start.bat**。两种模式使用同一个界面和控制接口。接口版本为 v1，原 0.1、0.2 配置继续可用。没有图形桌面时运行 `python demo.py` 查看一轮模拟执行和状态输出。
+
+[前端接口、示例、开发范围及 MIRA 复测说明](FRONTEND.md)
 
 ## 最快上手
 
@@ -32,7 +40,7 @@
 
 ### Windows 复测顺序
 
-先在普通权限、150% 缩放下复跑下方原流程。再测计算器 W004、W005 和记事本 W002，最后按上面的步骤示教并重启复用。建议各测三轮，分别记录实际输入、独立读数和最终状态。安全测试见 [配置标准与验收表](STANDARD.md)。0.5.0 新增流程尚待 Windows 真机验证。
+先在普通权限、150% 缩放下复跑下方原流程。再测计算器 W004、W005 和记事本 W002，最后按上面的步骤示教并重启复用。建议各测三轮，分别记录实际输入、独立读数和最终状态。安全测试见 [配置标准与验收表](STANDARD.md)。0.5.0 已在 Windows 10 上实测。0.5.1 拆分后仍需按前端手册复测。
 
 ## 0.4.0 原有配置流程
 
@@ -157,15 +165,17 @@
 | profile_ui.py、windows_port.py | 流程预览、Windows 操作与读回 |
 | hotkeys.py、teach_ui.py、lessons.py | 组合键发送、人工示教和本机记录 |
 | test_profiles.py、test_teaching.py | 配置和跨应用执行回归测试 |
-| main.py | 操作台、任务线程、预览与中止 |
+| main.py | Tk 操作台、预览与人工确认 |
+| pilot.py、windows_runtime.py | 统一接口、任务调度、Windows 工作线程与停止 |
+| Demo.bat、demo.py、test_pilot.py | 离线界面、模拟数据与接口测试 |
 | desktop.py | Windows 窗口、GDI 截图、坐标及 SendInput |
 | playback.py | 播放键位置记忆、本地进度读取与延时复查 |
 | hover.py | 播放与暂停图标的悬停复核 |
 | core.py | 截图模型、指令校验与搜索流程 |
 | vision.py | 图片请求、输出约束、服务响应处理 |
-| trial.py | 本地输入练习窗口 |
+| trial.py、trial_logic.py | 本地输入练习窗口 |
 | test_vp.py、test_desktop.py、test_ui.py、test_trial.py、test_hover.py、test_playback.py | 纯逻辑、模拟桌面、界面入口和自测事件顺序测试 |
 
-在源码目录运行 `python profiles.py` 校验配置，再运行 `python -m unittest -v`。0.5.0 在开发环境中进行了模拟测试和离线回放，尚未在 Windows 客户端或真实视觉模型服务上完成联调。模拟测试不会移动鼠标或向模型发请求。
+在源码目录运行 `python profiles.py` 校验配置，再运行 `python -m unittest -v`。0.5.1 在开发环境中进行了模拟测试和离线回放，尚未在 Windows 客户端或真实视觉模型服务上完成联调。模拟测试不会移动鼠标或向模型发请求。
 
 建议先记录三轮本机结果。第一轮跑“本地自测”，第二轮用腾讯视频截图选点，第三轮做 AI 单步预览。每轮写下 Windows 版本、屏幕分辨率、缩放比例、应用版本、最后成功的步骤和报错文字，便于排查。

@@ -1,6 +1,8 @@
 """Test the actual UI dispatch methods without a display, Windows, or a model."""
 import importlib.util
 import sys
+import windows_runtime
+import lessons
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -16,16 +18,45 @@ class DispatchTests(unittest.TestCase):
         self.app=app=MagicMock()
         app.busy=False
         app.windows=[(10,4242,'腾讯视频'),(11,4242,'腾讯视频')]
+        self.win=MagicMock()
+        self.win.listing.return_value=(app.windows,['0xA','0xB'])
+        app.api=windows_runtime.WindowsPilot(self.win)
+        app.api.list_windows()
+        app.api.events=app.events
         app.combo.current.return_value=1
         app.result_target=app.windows[1]
         app.term.get.return_value=''
         app.selection=(1,2,3,4)
         self.ui.messagebox.askokcancel.return_value=True
 
+    def work(self,*args):
+        self.app.api.desk=self.app.desk
+        self.app.api.work(*args)
+
+    def test_profile_dialog_executes_previewed_plan_with_demo(self):
+        from demo import DemoPilot
+        from test_pilot import drain
+        app=self.app
+        app.api=DemoPilot()
+        app.windows=[r['target'] for r in app.api.list_windows()]
+        app.combo.current.return_value=0
+        panel=self.ui.profile_ui
+        panel.ttk.Combobox.return_value.current.return_value=3
+        panel.open_panel(app)
+        go=next(c.kwargs['command'] for c in panel.ttk.Button.call_args_list
+                if c.kwargs.get('text')=='执行一次')
+        panel.messagebox.askokcancel.return_value=False
+        go()
+        self.assertEqual(app.api.get_status()['job'],0)
+        panel.messagebox.askokcancel.return_value=True
+        go()
+        app.profile_started.assert_called_once_with(app.windows[0])
+        self.assertEqual(drain(app.api)[-1][1][0].status,'SUCCESS')
+
     def test_teach_ctrl_a_save_only(self):
         from types import SimpleNamespace
         panel=self.ui.teach_ui
-        win=self.ui.win
+        win=self.win
         win.pid.return_value=4242
         win.visible.return_value=True
         win.window_class.return_value='Notepad'
@@ -42,8 +73,8 @@ class DispatchTests(unittest.TestCase):
         panel.tk.Listbox.return_value.get.return_value=('快捷键序列','Windows 按钮','截图坐标')
         panel.ttk.Entry.side_effect=fields
         panel.ttk.Combobox.side_effect=combos
-        with patch.object(panel,'executable',return_value='notepad.exe'),patch.object(panel.lessons,'save') as save:
-            panel.open_panel(self.app,win)
+        with patch.object(windows_runtime,'executable',return_value='notepad.exe'),patch.object(lessons,'save') as save:
+            panel.open_panel(self.app)
             record=next(c.args[1] for c in capture.bind.call_args_list if c.args[0]=='<KeyPress>')
             event=SimpleNamespace(keycode=65,state=4|8)
             record(event)
@@ -61,7 +92,7 @@ class DispatchTests(unittest.TestCase):
     def test_pending_screenshot_is_read_only(self):
         import engine
         app=self.app
-        app.cancel.is_set.return_value=False
+        app.api.cancel.clear()
         app.result_target=None
         app.selection=None
         result=engine.Result('PENDING',20,'SCREENSHOT','',True,False,10,'E3002','等待核实')
@@ -85,7 +116,7 @@ class DispatchTests(unittest.TestCase):
         import profiles
         plan=profiles.load(profiles.ROOT/'Notepad').compile('W001','test')
         app=self.app
-        with patch.object(self.ui,'WindowsPort') as port:
+        with patch.object(windows_runtime,'WindowsPort') as port:
             adapter=port.return_value
             adapter.frame=None
             adapter.sent=False
@@ -94,11 +125,11 @@ class DispatchTests(unittest.TestCase):
                 adapter.sent=True
                 raise self.ui.Halt('输入后停止')
             adapter.dispatch.side_effect=partial
-            self.ui.App.work(app,'profile','',plan,None,None)
+            self.work('profile','',plan,None,None)
             adapter.dispatch.assert_called_once()
         event=app.events.put.call_args.args[0]
         self.assertEqual(event[0],'profile')
-        app.cancel.is_set.return_value=True
+        app.api.cancel.set()
         self.ui.App.finish(app,*event)
         self.assertIn('PENDING',app.status.set.call_args.args[0])
         app.reset.assert_called_once()
@@ -107,8 +138,8 @@ class DispatchTests(unittest.TestCase):
     def test_profile_activation_failure_is_structured(self):
         app=self.app
         app.desk.start.side_effect=self.ui.Halt('激活失败')
-        app.cancel.is_set.return_value=False
-        self.ui.App.work(app,'profile','',None,None,None)
+        app.api.cancel.clear()
+        self.work('profile','',None,None,None)
         event=app.events.put.call_args.args[0]
         self.assertEqual(event[0],'profile')
         self.assertFalse(event[1][0].executed)
@@ -128,7 +159,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.app.start.call_args.args[2],'三体')
 
     def test_multiple_windows_require_selection(self):
-        self.ui.win.listing.return_value=(self.app.windows,['0xA','0xB'])
+        self.win.listing.return_value=(self.app.windows,['0xA','0xB'])
         self.ui.App.refresh(self.app)
         self.app.combo.current.assert_not_called()
         self.app.combo.set.assert_called_once_with('')
@@ -148,34 +179,34 @@ class DispatchTests(unittest.TestCase):
 
     def test_goal_failure_distinguishes_sent_action(self):
         app=self.app
-        with patch.object(self.ui.playback,'load',return_value=[96,56]), \
-                patch.object(self.ui.playback,'run',side_effect=self.ui.Halt('读数不清')):
+        with patch.object(windows_runtime.playback,'load',return_value=[96,56]), \
+                patch.object(windows_runtime.playback,'run',side_effect=self.ui.Halt('读数不清')):
             for sent,kind in [(False,'fail'),(True,'click_pending')]:
                 app.desk.manual_sent=sent
-                self.ui.App.work(app,'pause','',None,None,None)
+                self.work('pause','',None,None,None)
                 self.assertEqual(app.events.put.call_args.args[0],(kind,'读数不清'))
 
     def test_goal_event_only_after_verification(self):
         app=self.app
         app.desk.layer_focused=False
-        with patch.object(self.ui.playback,'load',return_value=[96,56]), \
-                patch.object(self.ui.playback,'run',return_value=(app.frame,{},'确认播放')):
+        with patch.object(windows_runtime.playback,'load',return_value=[96,56]), \
+                patch.object(windows_runtime.playback,'run',return_value=(app.frame,{},'确认播放')):
             for sent,kind in [(False,'result'),(True,'playback_verified')]:
                 app.desk.manual_sent=sent
-                self.ui.App.work(app,'play','',None,None,None)
+                self.work('play','',None,None,None)
                 self.assertEqual(app.events.put.call_args.args[0][0],kind)
 
     def test_post_click_capture_stop_reports_sent_action(self):
         desk=self.app.desk
         desk.perform.return_value='悬停复核通过'
         desk.capture.side_effect=self.ui.Halt('目标窗口可能被遮挡')
-        self.ui.App.work(self.app,'focus','',None,self.app.frame,self.app.selection)
+        self.work('focus','',None,self.app.frame,self.app.selection)
         desk.perform.assert_called_once()
         desk.capture.assert_called_once()
         sent,failed=[call.args[0] for call in self.app.events.put.call_args_list]
         self.assertIn('已发出一次点击',sent[1])
         self.assertEqual(failed[0],'click_pending')
-        self.app.cancel.is_set.return_value=True
+        self.app.api.cancel.set()
         self.ui.App.finish(self.app,*failed)
         self.assertIn('勿重复点击',self.app.status.set.call_args.args[0])
         self.assertIn('遮挡',self.app.write.call_args.args[0])
@@ -183,8 +214,12 @@ class DispatchTests(unittest.TestCase):
 
     def test_cancel_after_click_preview_does_not_erase_click(self):
         app=self.app
-        app.cancel.is_set.return_value=True
-        self.ui.App.finish(app,'click_preview',(app.frame,{},''))
+        app.api.cancel.set()
+        import queue
+        app.api.events=queue.Queue()
+        app.api.busy=True
+        app.api.events.put(('click_preview',(app.frame,{},'')))
+        self.ui.App.finish(app,*app.api.poll()[-1])
         self.assertIn('已点击一次',app.status.set.call_args.args[0])
         app.reset.assert_called_once()
         app.root.focus_force.assert_not_called()
@@ -192,13 +227,13 @@ class DispatchTests(unittest.TestCase):
     def test_click_preview_clears_player_toggle_point(self):
         app=self.app
         app.mode='focus'
-        app.cancel.is_set.return_value=False
+        app.api.cancel.clear()
         app.desk.readback_layer=12
         app.desk.layer_focused=True
         app.desk.perform.return_value=None
         app.desk.capture.return_value=app.frame
         app.frame.rect=(0,0,400,200)
-        self.ui.App.work(app,'focus','',None,app.frame,app.selection)
+        self.work('focus','',None,app.frame,app.selection)
         event=app.events.put.call_args.args[0]
         self.assertEqual(event[0],'click_preview')
         self.ui.App.finish(app,*event)
@@ -209,7 +244,7 @@ class DispatchTests(unittest.TestCase):
     def test_pre_click_failure_is_distinct(self):
         app=self.app
         app.desk.perform.side_effect=self.ui.Halt('目标点被遮挡')
-        self.ui.App.work(app,'focus','',None,app.frame,app.selection)
+        self.work('focus','',None,app.frame,app.selection)
         app.events.put.assert_called_once_with(('fail','目标点被遮挡'))
         app.desk.capture.assert_not_called()
 
@@ -224,7 +259,7 @@ class DispatchTests(unittest.TestCase):
                 start=scene(draw('pause',204))
                 p.w.grab.side_effect=[start.rgb,start.rgb,scene(draw('play',204)).rgb]
                 p.w.click.side_effect=lambda:setattr(p.w,'foreground',lambda:front)
-                self.ui.App.work(app,'focus','',None,start,POINT)
+                self.work('focus','',None,start,POINT)
                 p.w.click.assert_called_once()
                 event=app.events.put.call_args.args[0]
                 self.assertEqual(event[0],expected)

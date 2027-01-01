@@ -69,6 +69,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     $r = $c.BoundingRectangle
     $item = @{kind=$c.ControlType.ProgrammaticName; x=[int]$r.X; y=[int]$r.Y;
               w=[int]$r.Width; h=[int]$r.Height; label=$c.Name}
+    if ($item.kind -eq 'ControlType.Button') {
+      try { $item.accelerator = $c.AcceleratorKey } catch {}
+    }
     [Console]::WriteLine(($item | ConvertTo-Json -Compress))
   } catch { [Console]::WriteLine('{}') }
 }

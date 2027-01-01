@@ -39,6 +39,17 @@ def from_event(vk,pressed):
 def describe(sequence):
     return ' → '.join('+'.join(c) for c in sequence)
 
+def from_accelerator(value):
+    """Accept only a single chord in the existing Windows key vocabulary."""
+    if not isinstance(value,str) or not value:
+        return None
+    chord=[part.strip().upper() for part in value.split('+')]
+    try:
+        validate([chord])
+    except ValueError:
+        return None
+    return chord
+
 
 def send(win,chord):
     """Submit one chord atomically. After a short write only release held keys."""

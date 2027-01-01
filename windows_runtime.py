@@ -8,6 +8,7 @@ import time
 
 from core import Search, Halt, require
 import engine
+import hotkeys
 import lessons
 from pilot import Pilot
 import playback
@@ -92,26 +93,44 @@ class WindowsPilot(Pilot):
             guard()
             data = probe.query(hwnd,'@catalog',guard,deadline)
             buttons, readouts, _ = lessons.catalog(data['items'])
-            require(buttons and readouts, '单页学习需要可用的按钮与文字读数')
+            require(readouts, '单页学习需要可用的文字读数')
             frame.check_geometry(desk.capture(),time.monotonic())
             guard()
             raw = self._request_model(desk, model.learn, frame, task, buttons, readouts, 20)
             require(type(raw) is dict and raw.get('frame_id')==frame.fid, '学习结果的截图编号不匹配')
-            required = {'frame_id','button_id','result_id','expected'}
+            required = {'frame_id','result_id','expected'}
             formats = {'format','type'}
-            require(required <= raw.keys() <= required | formats and not formats <= raw.keys(),
+            require(required <= raw.keys() <= required | formats | {'button_id','box_px'}
+                    and not formats <= raw.keys(),
                     '模型未给出完整的按钮与核验条件')
-            button, result = raw['button_id'], raw['result_id']
+            button, box, result = raw.get('button_id'), raw.get('box_px'), raw['result_id']
             verify = raw.get('format',raw.get('type'))
-            require(button in buttons and result in readouts,'学习结果引用了未登记的控件')
+            require(button is not None or box is not None,'模型未找到可用按钮或坐标')
+            require((button is None or button in buttons) and result in readouts,
+                    '学习结果引用了未登记的控件')
             require(verify is None or verify in ('plain','integer'),'学习结果的读数格式无效')
-            guard()
-            button_item = probe.query(hwnd,button,guard,deadline)
+            methods = []
+            if button is not None:
+                guard()
+                button_item = probe.query(hwnd,button,guard,deadline)
+                require(button_item.get('kind')=='ControlType.Button','按钮类型已改变，请重新截图')
+                chord = hotkeys.from_accelerator(button_item.get('accelerator'))
+                if chord:
+                    methods.append(dict(action='HOTKEY',focus='non_edit',sequence=[chord]))
+                methods.append(dict(method='uia',id=button))
+                if box is not None:
+                    x,y = frame.pos(box)
+                    left,top = button_item['x'],button_item['y']
+                    require(left<=x<left+button_item['w'] and top<=y<top+button_item['h'],
+                            '候选坐标与 Windows 控件不一致')
             guard()
             result_item = probe.query(hwnd,result,guard,deadline)
-            require(button_item.get('kind')=='ControlType.Button' and
-                    result_item.get('kind')=='ControlType.Text', '控件类型已改变，请重新截图')
-            frame.check_geometry(desk.capture(),time.monotonic())
+            require(result_item.get('kind')=='ControlType.Text','读数类型已改变，请重新截图')
+            fresh = desk.capture()
+            frame.check_geometry(fresh,time.monotonic())
+            if box is not None:
+                frame.check_patch(fresh,box,time.monotonic())
+                methods.append(anchor_config(self.win,hwnd,fresh,box))
             guard()
             expected = profiles.text(raw['expected'],80)
             if verify is None:
@@ -129,7 +148,7 @@ class WindowsPilot(Pilot):
                         verify = 'integer'
             before = profiles.text(value if verify=='integer' else label,80)
             require(before!=expected,'当前读数已等于预期值，请恢复执行前的状态后重新学习')
-            candidate = dict(name=task,suffix=title,methods=[dict(method='uia',id=button)],
+            candidate = dict(name=task,suffix=title,methods=methods,
                              verify=verify,result_id=result,expected=expected,exact=True,before=before)
             doc = lessons.build(task,exe,cls,title,candidate['methods'],candidate['verify'],
                                 result,expected,exact=True,before=before)

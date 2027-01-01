@@ -367,3 +367,61 @@ class LiveAdapterContract(unittest.TestCase):
             probe.return_value.query.assert_called_once()
             probe.return_value.close.assert_called_once()
             self.assertEqual(self.api.poll(),[])
+
+    def test_learning_orders_shortcut_control_and_coordinate(self):
+        frame = Frame('1',(50,20,400,160),bytes(400*160*3),time.monotonic())
+        self.win.Desktop.return_value.capture.return_value = frame
+        self.win.box_of.return_value = frame.rect
+        self.win.bind.return_value.return_value = 96
+        self.win.window_class.return_value = 'ApplicationFrameWindow'
+        self.win.window_title.return_value = '计算器'
+        button = dict(id='num2Button',kind='ControlType.Button',x=254,y=96,w=92,h=76,
+                      accelerator='2')
+        readout = dict(id='CalculatorResults',kind='ControlType.Text',label='显示为 0')
+        result = dict(frame_id='1',result_id=readout['id'],expected='2',format='integer')
+        good_box = [235,100,265,120]
+        with patch('windows_runtime.Model') as model, \
+                patch('windows_runtime.Probe') as probe, \
+                patch('windows_runtime.executable',return_value='Calculator.exe'):
+            cases = (
+                (dict(result,button_id=button['id'],box_px=good_box),button,
+                 ['HOTKEY','uia','anchor']),
+                (dict(result,button_id=button['id'],box_px=good_box),dict(button,accelerator='Alt+F4'),
+                 ['uia','anchor']),
+                (dict(result,box_px=good_box),None,['anchor']),
+                (dict(result,button_id=button['id'],box_px=[10,10,20,20]),button,[]),
+                (dict(result,box_px=[-1,0,40,40]),None,[]),
+                (dict(result,box_px=good_box,shortcut=['2']),None,[]),
+            )
+            for answer, control, expected in cases:
+                with self.subTest(answer=answer,control=control):
+                    self.api.capture(self.target)
+                    drain(self.api)
+                    items = [control,readout] if control else [readout]
+                    probe.return_value.query.side_effect = [dict(items=items),*items]
+                    model.return_value.learn.return_value = answer
+                    self.api.learn(self.target,'输入 2',frame=frame,
+                                   vision=('url','model','secret'),confirmed=True)
+                    kind, data = drain(self.api)[-1]
+                    if not expected:
+                        self.assertEqual(kind,'fail')
+                        continue
+                    self.assertEqual(kind,'result')
+                    methods = data[1]['lesson']['methods']
+                    self.assertEqual([m.get('action') or m['method'] for m in methods],expected)
+                    if 'anchor' in expected:
+                        self.assertEqual((methods[-1]['x'],methods[-1]['y']),(250,110))
+                    if 'HOTKEY' in expected:
+                        shortcut_candidate = data[1]['lesson']
+        self.win.Desktop.return_value.perform.assert_not_called()
+        demo = DemoPilot()
+        demo.number = '0'
+        target = demo.list_windows()[0]['target']
+        draft = demo.preview_lesson(target,**shortcut_candidate)
+        saved = demo.teach(draft['ticket'],confirmed=True)
+        demo.list_actions()
+        replay = demo.preview(target,saved['id'])
+        demo.execute(replay['ticket'],confirmed=True)
+        events = drain(demo)
+        self.assertEqual(events[-1][1][0].status,'SUCCESS')
+        self.assertTrue(any(kind=='log' and '选用 HOTKEY' in data for kind,data in events))

@@ -14,5 +14,20 @@
     "page":"P001",
     "parameters":{},
     "steps":[{"step":10,"action":"READ_TEXT","target":"C005","equals":"3"}]
+  },
+  "W003": {
+    "name":"清空并计算 2 + 2",
+    "page":"P001",
+    "parameters":{},
+    "steps":[
+      {"step":10,"action":"CALL","target":"F001"},
+      {"step":20,"action":"CLICK","target":"C003"},
+      {"step":30,"action":"READ_TEXT","target":"C005","equals":"2"},
+      {"step":40,"action":"CLICK","target":"C002"},
+      {"step":50,"action":"CLICK","target":"C003"},
+      {"step":60,"action":"READ_TEXT","target":"C005","equals":"2"},
+      {"step":70,"action":"CLICK","target":"C004"},
+      {"step":80,"action":"READ_TEXT","target":"C005","equals":"4"}
+    ]
   }
 }

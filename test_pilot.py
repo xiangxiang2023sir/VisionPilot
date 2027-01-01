@@ -185,7 +185,7 @@ assert not {'desktop','windows_runtime','tkinter','vision','windows_port'}.inter
         self.assertEqual(self.api.record_chord([],38,4,'a'),['CTRL','A'])
 
     def test_ui_modules_do_not_call_native_adapters(self):
-        for name in ('main.py','profile_ui.py','teach_ui.py','trial.py'):
+        for name in ('main.py','profile_ui.py','teach_ui.py','trial.py','ui_kit.py','ui_format.py'):
             tree = ast.parse((ROOT/name).read_text(encoding='utf8'))
             modules = set()
             for node in ast.walk(tree):

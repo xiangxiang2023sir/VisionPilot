@@ -60,12 +60,20 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       continue
     }
     if ($parts[1] -eq '@focused-edit') {
-      $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+      $focusHwnd = [IntPtr]([long]$parts[2])
+      $el = [System.Windows.Automation.AutomationElement]::FromHandle($focusHwnd)
+      $nativeEdit = ($null -ne $el -and
+                    $el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
+                    $el.Current.NativeWindowHandle -eq $focusHwnd.ToInt64())
+      if (!$nativeEdit) { $el = [System.Windows.Automation.AutomationElement]::FocusedElement }
       if ($null -eq $el) { [Console]::WriteLine('{"edit_error":"no_focus"}'); continue }
       $c = $el.Current
       if ($c.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or
-          !$c.HasKeyboardFocus -or !$c.IsEnabled -or $c.IsOffscreen -or $c.IsPassword) {
+          !$c.IsEnabled -or $c.IsOffscreen -or $c.IsPassword) {
         [Console]::WriteLine('{"edit_error":"not_edit"}'); continue
+      }
+      if (!$nativeEdit -and !$c.HasKeyboardFocus) {
+        [Console]::WriteLine('{"edit_error":"no_focus"}'); continue
       }
       $rootId = $root.GetRuntimeId() -join ','
       if (!$rootId) { [Console]::WriteLine('{"edit_error":"wrong_window"}'); continue }
@@ -80,7 +88,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       $value = $null
       if (!$el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or
           $value.Current.IsReadOnly) { [Console]::WriteLine('{"edit_error":"no_value"}'); continue }
-      if (!$el.Current.HasKeyboardFocus) { [Console]::WriteLine('{"edit_error":"no_focus"}'); continue }
+      if (!$nativeEdit -and !$el.Current.HasKeyboardFocus) {
+        [Console]::WriteLine('{"edit_error":"no_focus"}'); continue
+      }
       $r = $c.BoundingRectangle
       $item = @{id=$c.AutomationId; runtime=@($el.GetRuntimeId()); value=$value.Current.Value;
                 x=[int]$r.X;y=[int]$r.Y;w=[int]$r.Width;h=[int]$r.Height}
@@ -153,6 +163,17 @@ class GuiInfo(C.Structure):
         (name,W.HWND) for name in ('active','focus','capture','menu','move','caret')]+[('rect',W.RECT)]
 
 
+def focus_info(win,hwnd):
+    info=GuiInfo()
+    info.size=C.sizeof(info)
+    get=win.bind(win.U,'GetGUIThreadInfo',W.BOOL,W.DWORD,C.POINTER(GuiInfo))
+    if not get(0,C.byref(info)):raise Blocked('E2002','无法确认前台输入焦点')
+    if not (info.active==hwnd and info.focus and
+            win.ancestor(info.focus,win.GA_ROOT)==hwnd and not info.menu):
+        raise Blocked('E1004','焦点不在当前窗口或有菜单打开')
+    return info
+
+
 def executable(win,pid):
     k=C.WinDLL('kernel32',use_last_error=True)
     handle=win.bind(k,'OpenProcess',win.P,W.DWORD,W.BOOL,W.DWORD)(0x1000,False,pid)
@@ -188,9 +209,12 @@ def anchor_config(win,hwnd,frame,box):
 
 def focused_edit(win,hwnd,probe,guard,limit):
     guard()
+    focus=focus_info(win,hwnd).focus
     x,y,width,height=win.box_of(hwnd)
-    item=probe.query(hwnd,'@focused-edit',guard,limit)
+    item=probe.query(hwnd,f'@focused-edit {focus}',guard,limit)
     guard()
+    if focus_info(win,hwnd).focus!=focus:
+        raise Blocked('E1004','读取期间原输入框失去焦点')
     if 'edit_error' in item:
         messages={'no_focus':'未找到仍持有焦点的输入框',
                   'not_edit':'当前焦点不是可见的普通编辑控件',
@@ -324,15 +348,7 @@ class WindowsPort:
         return data
 
     def focus_info(self):
-        w,d=self.win,self.desk
-        info=GuiInfo()
-        info.size=C.sizeof(info)
-        get=w.bind(w.U,'GetGUIThreadInfo',W.BOOL,W.DWORD,C.POINTER(GuiInfo))
-        if not get(0,C.byref(info)):raise Blocked('E2002','无法确认前台输入焦点')
-        if not (info.active==d.hwnd and info.focus and
-                w.ancestor(info.focus,w.GA_ROOT)==d.hwnd and not info.menu):
-            raise Blocked('E1004','焦点不在当前窗口或有菜单打开')
-        return info
+        return focus_info(self.win,self.desk.hwnd)
 
     def edit_handle(self,c):
         w,d=self.win,self.desk

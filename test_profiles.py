@@ -10,7 +10,7 @@ from core import Halt
 import engine
 import lessons
 import profiles
-from windows_port import WindowsPort, GuiInfo, anchor_point, anchor_config
+from windows_port import WindowsPort, GuiInfo, anchor_point, anchor_config, focused_edit
 from dataclasses import replace
 from test_vp import shot
 import test_desktop
@@ -240,6 +240,15 @@ class PortTests(unittest.TestCase):
             result=self.execute(plan)
         self.assertEqual((result.status,result.action),('PENDING','READ_TEXT'))
         self.w.keys.assert_called_once_with('三体')
+
+    def test_focused_uia_probe_uses_native_focus_and_rejects_a_changed_handle(self):
+        def changed(handle,name,guard,limit):
+            self.assertEqual((handle,name),(10,'@focused-edit 39'))
+            self.editor=40
+            return dict(id='Query',runtime=[1,2],value='',x=70,y=120,w=100,h=25)
+        self.probe.query.side_effect=changed
+        with self.assertRaisesRegex(Halt,'失去焦点'):
+            focused_edit(self.w,10,self.probe,lambda:None,1)
 
     def test_guarded_skill_requires_start_value_and_observed_change(self):
         doc=lessons.build('输入 2',self.process,self.cls,self.title,

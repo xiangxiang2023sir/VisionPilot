@@ -16,6 +16,12 @@ import navigation
 from profiles import KEYS
 
 
+def integer_readout(label):
+    """Extract the same unsigned decimal display value for learning and replay."""
+    match=re.fullmatch(r'[^0-9+−-]*([0-9]+)',label.strip())
+    return match[1] if match else None
+
+
 # Fixed read-only UI Automation helper, on Windows PowerShell 5.1. Pipe input
 # contains only the bound numeric window handle and literal AutomationId.
 PROBE = r"""
@@ -334,9 +340,8 @@ class WindowsPort:
         data=self.inspect(c)
         # Numeric display labels may include a localized prefix.
         if c['locator'].get('format')!='integer':return data['label']
-        label=data['label'].strip()
-        match=re.fullmatch(r'[^0-9+−-]*([0-9]+)',label)
-        return match[1] if match else label
+        label=data['label']
+        return integer_readout(label) or label.strip()
 
     def point(self,c):
         loc=c['locator']

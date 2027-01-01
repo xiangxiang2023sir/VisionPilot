@@ -101,6 +101,8 @@ class Plan:
                 if where=='anchor':
                     where=f"{loc['anchor']} ({loc['x']},{loc['y']})"
                 target=f"{c['name']} [{where}]"
+                if action=='READ_TEXT' and loc.get('format')=='integer':
+                    target+='（整数读数）'
             arg=next((s[k] for k in ('value','key','ms','equals') if k in s),'')
             lines.append(f"{s['step']}  {action}  {target}  {arg}".rstrip())
         return '\n'.join(lines)

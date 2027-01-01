@@ -251,9 +251,9 @@ class LiveAdapterContract(unittest.TestCase):
         self.win.window_class.return_value = 'ApplicationFrameWindow'
         self.win.window_title.return_value = '计算器'
         button = dict(id='num2Button',kind='ControlType.Button')
-        readout = dict(id='CalculatorResults',kind='ControlType.Text')
+        readout = dict(id='CalculatorResults',kind='ControlType.Text',label='显示为 0')
         response = dict(frame_id='1',button_id=button['id'],result_id=readout['id'],
-                        expected='2',format='integer')
+                        expected='2',format='plain')
         self.api.capture(self.target)
         drain(self.api)
         with patch('windows_runtime.Model') as model, \
@@ -273,11 +273,24 @@ class LiveAdapterContract(unittest.TestCase):
                     self.assertEqual(drain(self.api)[-1][0],'fail')
                     self.api.capture(self.target)
                     drain(self.api)
+            for label, expected in (('显示为 0','显示为 2'),('0','2'),('显示为 1.5','2'),
+                                    ('显示为 −1','2'),('第 1 页，共 3 页','2')):
+                with self.subTest(label=label,expected=expected):
+                    probe.return_value.query.side_effect = [
+                        {'items':[button,readout]},button,dict(readout,label=label)]
+                    model.return_value.learn.return_value = dict(response,expected=expected)
+                    self.api.learn(self.target,'输入 2',frame=frame,
+                                   vision=('url','model','secret'),confirmed=True)
+                    kind, (_, details, _) = drain(self.api)[-1]
+                    self.assertEqual((kind,details['lesson']['verify']),('result','plain'))
+                    self.assertEqual(details['lesson']['expected'],expected)
             probe.return_value.query.side_effect = [{'items':[button,readout]},button,readout]
             model.return_value.learn.return_value = response
             self.api.learn(self.target,'输入 2',frame=frame,vision=('url','model','secret'),confirmed=True)
             kind, (_, details, _) = drain(self.api)[-1]
             self.assertEqual(kind,'result')
+            self.assertEqual(details['lesson']['verify'],'integer')
+            self.assertIn('整数读数',details['preview'])
             model.return_value.learn.assert_called_with(frame,'输入 2',['num2Button'],['CalculatorResults'],20)
             save.assert_not_called()
             run.assert_not_called()

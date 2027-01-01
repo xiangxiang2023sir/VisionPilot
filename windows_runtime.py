@@ -14,7 +14,7 @@ import playback
 import profiles
 from vision import Model
 from trial_logic import TrialSteps
-from windows_port import WindowsPort, Probe, executable, anchor_config
+from windows_port import WindowsPort, Probe, executable, anchor_config, integer_readout
 
 
 class WindowsPilot(Pilot):
@@ -102,17 +102,28 @@ class WindowsPilot(Pilot):
             button, result = raw['button_id'], raw['result_id']
             require(button in buttons and result in readouts and raw['format'] in ('plain','integer'),
                     '学习结果引用了未登记的控件或读数格式')
-            for key, kind in ((button,'Button'),(result,'Text')):
-                guard()
-                item = probe.query(hwnd,key,guard,deadline)
-                require(item.get('kind')=='ControlType.'+kind, '控件类型已改变，请重新截图')
+            guard()
+            button_item = probe.query(hwnd,button,guard,deadline)
+            guard()
+            result_item = probe.query(hwnd,result,guard,deadline)
+            require(button_item.get('kind')=='ControlType.Button' and
+                    result_item.get('kind')=='ControlType.Text', '控件类型已改变，请重新截图')
             frame.check_geometry(desk.capture(),time.monotonic())
             guard()
             expected = profiles.text(raw['expected'],80)
-            require(raw['format']!='integer' or (expected.isascii() and expected.isdecimal()),
-                    '数字读数必须是非负整数')
+            verify = raw['format']
+            numeric = expected.isascii() and expected.isdecimal()
+            require(verify!='integer' or numeric,'数字读数必须是非负整数')
+            if verify=='plain' and numeric:
+                # A screenshot can omit the accessibility name's local prefix.
+                label = result_item.get('label')
+                value = integer_readout(label) if isinstance(label,str) else None
+                if value is not None:
+                    prefix = label.strip()[:-len(value)].strip().rstrip(':：').rstrip()
+                    if prefix and all(ch.isalpha() or ch.isspace() for ch in prefix):
+                        verify = 'integer'
             candidate = dict(name=task,suffix=title,methods=[dict(method='uia',id=button)],
-                             verify=raw['format'],result_id=result,expected=expected,exact=True)
+                             verify=verify,result_id=result,expected=expected,exact=True)
             doc = lessons.build(task,exe,cls,title,candidate['methods'],candidate['verify'],
                                 result,expected,exact=True)
             plan = profiles.Profile(**doc).compile('W1')

@@ -113,7 +113,7 @@ def run(plan,port,log,now=time.monotonic):
                     break
                 else:
                     raise Blocked('E2002','没有满足条件的执行方法')
-            if op in ('PRESS','CLICK','HOVER','INPUT','HOTKEY'):
+            if op in ('PRESS','CLICK','HOVER','INPUT','HOTKEY','SUBMIT_TEXT'):
                 checked=False
                 if op=='INPUT' and read(target)!='':
                     raise Blocked('E2003','编辑区已有内容，未覆盖或追加')

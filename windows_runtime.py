@@ -17,7 +17,7 @@ import playback
 import profiles
 from vision import Model
 from trial_logic import TrialSteps
-from windows_port import WindowsPort, Probe, executable, anchor_config, integer_readout
+from windows_port import WindowsPort, Probe, executable, anchor_config, integer_readout, focused_edit
 
 
 class WindowsPilot(Pilot):
@@ -51,6 +51,27 @@ class WindowsPilot(Pilot):
     def anchor(self, target, frame, area):
         self._check_image(target, frame, area)
         return anchor_config(self.win, target[0], frame, area)
+
+    def preview_text_submission(self, target, name, text):
+        """Preview a local, parameterized submission using an already focused edit."""
+        self._check_target(target)
+        self._draft = None
+        exe,cls,title = self._describe(target)
+        w = self.win
+        hwnd = target[0]
+        def guard():
+            require(w.foreground()==hwnd and w.pid(hwnd)==target[1] and
+                    w.window_title(hwnd)==title and w.window_class(hwnd)==cls,
+                    '请将焦点放回目标窗口的输入框')
+            w.unobstructed(hwnd,w.box_of(hwnd))
+        probe = Probe()
+        try:
+            locator,_,value=focused_edit(w,hwnd,probe,guard,time.monotonic()+6)
+        finally:
+            probe.close()
+        require(not value,'请清空目标输入框后重新预览')
+        doc=lessons.build_submission(name,exe,cls,title,locator)
+        return self._preview(target,profiles.Profile(**doc).compile('W1',text),doc)
 
     def learn(self, target, task, *, frame, vision, confirmed=False):
         """Request a read-only candidate using the screenshot the caller reviewed."""

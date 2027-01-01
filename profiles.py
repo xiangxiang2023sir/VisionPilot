@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent / 'Profiles'
 KEYS = {'ESC':27, 'ENTER':13, 'ADD':107, 'SUBTRACT':109, **{str(i):48+i for i in range(10)}}
 ACTIONS = {'PRESS':'key', 'INPUT':'value', 'CLICK':None, 'HOVER':None,
            'WAIT':'ms', 'WAIT_PAGE':None, 'CHECK_TEXT':'equals', 'READ_TEXT':'equals',
+           'SUBMIT_TEXT':'equals',
            'SCREENSHOT':None}
 
 
@@ -165,6 +166,21 @@ class Profile:
                 fields(loc,'method classes')
                 strings(loc['classes'])
                 check(kind=='input','编辑区类型错误')
+            elif method=='focused_uia_edit':
+                fields(loc,'method rect width height dpi','id')
+                check(app['schema_version']=='0.4' and kind=='input','UIA 输入框需要 0.4 配置')
+                if 'id' in loc:
+                    text(loc['id'],128)
+                number(loc['width'],100,10000)
+                number(loc['height'],60,10000)
+                number(loc['dpi'],72,480)
+                rect=loc['rect']
+                check(type(rect) is list and len(rect)==4,'输入框位置无效')
+                x,y,width,height=rect
+                number(x,0,loc['width']-1)
+                number(y,0,loc['height']-1)
+                number(width,4,loc['width']-x)
+                number(height,4,loc['height']-y)
             else:
                 fields(loc,'method anchor x y dpi width height')
                 check(kind=='button' and method=='anchor' and loc['anchor'] in
@@ -252,11 +268,14 @@ class Profile:
                 check(self.app['schema_version']!='0.1','选区检查需使用 0.2 及以上配置')
                 fields(s,'step action target')
                 self.control(s['target'],page,('input',))
+                check(self.controls[s['target']]['locator']['method']=='focused_editor',
+                      '选区检查需要原生多行编辑区')
                 continue
             check(action in ACTIONS,'不允许的动作')
             arg=ACTIONS[action]
             targets={'INPUT':('input',),'CLICK':('button',),'HOVER':('button',),
-                     'CHECK_TEXT':('text','input'),'READ_TEXT':('text','input')}
+                     'CHECK_TEXT':('text','input'),'READ_TEXT':('text','input'),
+                     'SUBMIT_TEXT':('input',)}
             guarded=allow_call and self.app['schema_version']=='0.4'
             if action=='CHECK_TEXT':
                 check(guarded,'输入前置条件只能出现在 0.4 流程中')
@@ -265,6 +284,9 @@ class Profile:
             if 'changed' in s:
                 check(s['changed'] is True,'changed 必须为 true')
             if action in targets:self.control(s['target'],page,targets[action])
+            if action=='SUBMIT_TEXT':
+                check(guarded and self.controls[s['target']]['locator']['method']=='focused_uia_edit',
+                      '提交文字需要 0.4 流程及固定的 UIA 输入框')
             if arg=='key':check(s[arg] in KEYS,'不允许的键')
             if arg=='ms':number(s[arg],10,3000)
             if arg in ('value','equals'):text(s[arg],80)
@@ -298,6 +320,10 @@ class Profile:
         route=False
         depth=0
         for i,step in enumerate(flat):
+            if step['action']=='SUBMIT_TEXT':
+                check(i>0 and flat[i-1]['action']=='READ_TEXT'
+                      and flat[i-1]['target']==step['target'] and flat[i-1]['equals']==step['equals'],
+                      '提交前必须读回同一输入框中的完整文字')
             if step['action']=='CHECK_TEXT' or step.get('changed'):
                 start=i if step['action']=='CHECK_TEXT' else i-2
                 check(start>=0 and start+2<len(flat),'状态变化核验缺少前置条件或输入')

@@ -59,6 +59,26 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       [Console]::WriteLine((@{items=$items} | ConvertTo-Json -Depth 4 -Compress))
       continue
     }
+    if ($parts[1] -eq '@focused-edit') {
+      $prop = [System.Windows.Automation.AutomationElement]::HasKeyboardFocusProperty
+      $filter = [System.Windows.Automation.PropertyCondition]::new($prop,$true)
+      $matches = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
+      if ($matches.Count -ne 1) { throw 'focus not unique' }
+      $el = $matches[0]
+      $c = $el.Current
+      if ($c.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or
+          !$c.HasKeyboardFocus -or !$c.IsEnabled -or $c.IsOffscreen -or $c.IsPassword) {
+        throw 'not an accessible edit'
+      }
+      $value = $null
+      if (!$el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or
+          $value.Current.IsReadOnly) { throw 'no writable value' }
+      $r = $c.BoundingRectangle
+      $item = @{id=$c.AutomationId; runtime=@($el.GetRuntimeId()); value=$value.Current.Value;
+                x=[int]$r.X;y=[int]$r.Y;w=[int]$r.Width;h=[int]$r.Height}
+      [Console]::WriteLine(($item | ConvertTo-Json -Depth 3 -Compress))
+      continue
+    }
     $prop = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $filter = [System.Windows.Automation.PropertyCondition]::new($prop,[string]$parts[1])
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
@@ -158,6 +178,25 @@ def anchor_config(win,hwnd,frame,box):
     return dict(method='anchor',anchor='top_left',x=x-left,y=y-top,
                 dpi=dpi,width=width,height=height)
 
+def focused_edit(win,hwnd,probe,guard,limit):
+    guard()
+    x,y,width,height=win.box_of(hwnd)
+    item=probe.query(hwnd,'@focused-edit',guard,limit)
+    guard()
+    if win.box_of(hwnd)!=(x,y,width,height):
+        raise Blocked('E2003','读取期间窗口位置或大小变化')
+    rect=[item['x']-x,item['y']-y,item['w'],item['h']]
+    left,top,w,h=rect
+    if not (w>=4 and h>=4 and 0<=left<=width-w and 0<=top<=height-h):
+        raise Blocked('E2003','焦点输入框超出客户区')
+    dpi=win.bind(win.U,'GetDpiForWindow',W.UINT,W.HWND)(hwnd)
+    if not dpi or not item.get('runtime') or not isinstance(item.get('value'),str):
+        raise Blocked('E2002','无法确认焦点输入框的身份或内容')
+    locator=dict(method='focused_uia_edit',rect=rect,width=width,height=height,dpi=dpi)
+    if item.get('id'):
+        locator['id']=item['id']
+    return locator,tuple(item['runtime']),item['value']
+
 
 class WindowsPort:
     def __init__(self,win,desk):
@@ -166,6 +205,7 @@ class WindowsPort:
         self.rect=None
         self.probe=None
         self.editor=None
+        self.uia_editor=None
         self.frame=None
         self.route=None
 
@@ -213,6 +253,7 @@ class WindowsPort:
             self.guard()
             if c['type']=='button':self.point(c)
             elif c['type']=='text':self.inspect(c)
+            elif c['locator']['method']=='focused_uia_edit':self.read_uia_edit(c)
             else:self.edit_handle(c)
 
     def guard(self):
@@ -256,7 +297,9 @@ class WindowsPort:
         self.route.arm(self,via,dest)
 
     def transition(self,via,dest,limit):
-        return self.route.transition(self,via,dest,limit)
+        result=self.route.transition(self,via,dest,limit)
+        self.uia_editor=None
+        return result
 
     def inspect(self,c):
         if not self.probe:self.probe=Probe()
@@ -327,8 +370,27 @@ class WindowsPort:
         self.edit_handle(c)
         return length.value>0 and start.value==0 and end.value==length.value
 
+    def read_uia_edit(self,c):
+        if not self.probe:self.probe=Probe()
+        focus=self.focus_info().focus
+        def guard():
+            self.guard()
+            if self.focus_info().focus!=focus:
+                raise Blocked('E1004','核对期间原输入框失去焦点')
+        locator,runtime,value=focused_edit(self.win,self.desk.hwnd,self.probe,guard,self.limit)
+        key=(focus,runtime)
+        if locator!=c['locator'] or (self.uia_editor is not None and self.uia_editor!=key):
+            raise Blocked('E2002','焦点已离开已登记的输入框')
+        self.uia_editor=key
+        return value
+
+    def guard_uia_focus(self):
+        if self.focus_info().focus!=self.uia_editor[0]:
+            raise Blocked('E1004','发送前原输入框失去焦点')
+
     def read(self,c,limit):
         if c['type']=='input':
+            if c['locator']['method']=='focused_uia_edit':return self.read_uia_edit(c)
             w=self.win
             hwnd=self.edit_handle(c)
             msg=w.bind(w.U,'SendMessageTimeoutW',C.c_ssize_t,W.HWND,W.UINT,W.WPARAM,
@@ -385,9 +447,19 @@ class WindowsPort:
         elif op=='INPUT':
             if self.read(c,limit)!='':raise Blocked('E2003','文档非空，停止输入')
             self.guard()
-            self.edit_handle(c)
+            if c['locator']['method']=='focused_uia_edit':self.guard_uia_focus()
+            else:self.edit_handle(c)
             self.sent=True
             w.keys(s['value'])
+        elif op=='SUBMIT_TEXT':
+            if self.read_uia_edit(c)!=s['equals']:
+                raise Blocked('E2003','提交前输入框内容已变化')
+            if w.pressed(KEYS['ENTER']):
+                raise Blocked('E3001','回车键尚未松开')
+            self.guard()
+            self.guard_uia_focus()
+            self.sent=True
+            w.keys()
         elif op=='PRESS':
             vk=KEYS[s['key']]
             self.guard()

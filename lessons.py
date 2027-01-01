@@ -98,6 +98,21 @@ def build_route(name,exe,source,destination,via,method):
     return doc
 
 
+def build_submission(name,exe,cls,title,locator):
+    """Store a parameterized input-and-submit skill without claiming a result."""
+    doc=dict(app=dict(schema_version='0.4',app_id='lesson',name=exe,processes=[exe]),
+             pages=dict(P1=dict(name=title,classes=[cls],titles=[title],exact=True)),
+             controls=dict(Q1=dict(name='已登记的输入框',page_id='P1',type='input',locator=locator)),
+             functions=dict(F1=dict(name=name,page='P1',steps=[
+                 dict(step=10,action='INPUT',target='Q1',value='${text}')])),
+             workflows=dict(W1=dict(name=name,page='P1',parameters={'text':'string'},steps=[
+                 dict(step=10,action='CALL',target='F1'),
+                 dict(step=20,action='READ_TEXT',target='Q1',equals='${text}'),
+                 dict(step=30,action='SUBMIT_TEXT',target='Q1',equals='${text}')])))
+    pf.Profile(**doc)
+    return doc
+
+
 def save(doc):
     pf.Profile(**doc)
     directory=root()

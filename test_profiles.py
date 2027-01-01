@@ -203,6 +203,44 @@ class PortTests(unittest.TestCase):
         self.assertEqual(outcome.status,'SUCCESS')
         self.assertFalse(outcome.executed)
 
+    def test_text_submission_uses_new_parameter_and_does_not_claim_results(self):
+        loc=dict(method='focused_uia_edit',rect=[20,20,200,30],width=500,height=600,dpi=96)
+        doc=lessons.build_submission('站内搜索',self.process,self.cls,self.title,loc)
+        profile=profiles.Profile(**doc)
+        self.w.keys=Mock(side_effect=lambda value=None:
+                         self.command.append('Enter') if value is None else setattr(self,'typed',value))
+        with patch('windows_port.focused_edit',side_effect=lambda *args:(loc,(3,9),self.typed)):
+            for value in ('三体','庆余年'):
+                with self.subTest(value=value):
+                    self.command.clear()
+                    self.typed=''
+                    self.port=WindowsPort(self.w,self.d)
+                    result=self.execute(profile.compile('W1',value))
+                    self.assertEqual((result.status,result.action),('PENDING','SUBMIT_TEXT'))
+                    self.assertTrue(result.executed)
+                    self.assertFalse(result.verified)
+                    self.assertEqual(self.typed,value)
+                    self.assertEqual(self.command,['Enter'])
+
+    def test_text_submission_stops_on_nonempty_edit_and_changed_focus(self):
+        loc=dict(method='focused_uia_edit',rect=[20,20,200,30],width=500,height=600,dpi=96)
+        doc=lessons.build_submission('站内搜索',self.process,self.cls,self.title,loc)
+        plan=profiles.Profile(**doc).compile('W1','三体')
+        self.w.keys=Mock(side_effect=lambda value:setattr(self,'typed',value))
+        self.typed='已有内容'
+        with patch('windows_port.focused_edit',side_effect=lambda *args:(loc,(3,9),self.typed)):
+            result=self.execute(plan)
+        self.assertFalse(result.executed)
+        self.w.keys.assert_not_called()
+        self.typed=''
+        self.port=WindowsPort(self.w,self.d)
+        def read(*args):
+            return loc,(3,8) if self.typed else (3,9),self.typed
+        with patch('windows_port.focused_edit',side_effect=read):
+            result=self.execute(plan)
+        self.assertEqual((result.status,result.action),('PENDING','READ_TEXT'))
+        self.w.keys.assert_called_once_with('三体')
+
     def test_guarded_skill_requires_start_value_and_observed_change(self):
         doc=lessons.build('输入 2',self.process,self.cls,self.title,
                           [dict(method='uia',id='num2Button')],

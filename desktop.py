@@ -313,7 +313,9 @@ class Desktop:
 
     def check_intervention(self):
         require(not self.cancel.is_set() and not pressed(0x77),'用户停止')
-        require(not any(pressed(k) for k in (1,2,4,16,17,18,91,92)),'检测到鼠标按键或修饰键，停止')
+        for vk in (1,2,4,16,17,18,91,92):
+            if pressed(vk):
+                raise Halt(f'检测到鼠标按键或修饰键，停止 · VK 0x{vk:02X}')
         require(self.pointer is None or mouse_position()==self.pointer,'检测到鼠标移动，已交还控制')
 
     def guard(self):

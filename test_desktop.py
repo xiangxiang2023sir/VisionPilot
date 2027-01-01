@@ -62,6 +62,12 @@ class DesktopTests(unittest.TestCase):
     def test_stop_hotkey(self):
         self.w.pressed=lambda k:k==0x77
         with self.assertRaises(Halt):self.d.guard()
+    def test_intervention_reports_pressed_key(self):
+        for vk in (0x01, 0x11, 0x5C):
+            with self.subTest(vk=vk):
+                self.w.pressed=lambda key:key==vk
+                with self.assertRaisesRegex(Halt, f'VK 0x{vk:02X}'):
+                    self.d.guard()
     def test_mouse(self):
         self.d.pointer=(2,3)
         with self.assertRaises(Halt):self.d.guard()

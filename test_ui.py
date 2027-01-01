@@ -41,7 +41,7 @@ class DispatchTests(unittest.TestCase):
         app.windows=[r['target'] for r in app.api.list_windows()]
         app.combo.current.return_value=0
         panel=self.ui.profile_ui
-        panel.ttk.Combobox.return_value.current.return_value=3
+        panel.ttk.Treeview.return_value.selection.return_value=('3',)
         panel.open_panel(app)
         go=next(c.kwargs['command'] for c in panel.ttk.Button.call_args_list
                 if c.kwargs.get('text')=='执行一次')
@@ -52,6 +52,23 @@ class DispatchTests(unittest.TestCase):
         go()
         app.profile_started.assert_called_once_with(app.windows[0])
         self.assertEqual(drain(app.api)[-1][1][0].status,'SUCCESS')
+
+    def test_profile_dialog_group_row_never_executes(self):
+        from demo import DemoPilot
+        app=self.app
+        app.api=DemoPilot()
+        app.windows=[r['target'] for r in app.api.list_windows()]
+        app.combo.current.return_value=0
+        panel=self.ui.profile_ui
+        panel.ttk.Treeview.return_value.selection.return_value=('group0',)
+        panel.messagebox.askokcancel.reset_mock()
+        panel.open_panel(app)
+        go=next(c.kwargs['command'] for c in panel.ttk.Button.call_args_list
+                if c.kwargs.get('text')=='执行一次')
+        go()
+        panel.messagebox.askokcancel.assert_not_called()
+        app.profile_started.assert_not_called()
+        self.assertEqual(app.api.get_status()['job'],0)
 
     def test_teach_ctrl_a_save_only(self):
         from types import SimpleNamespace

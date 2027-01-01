@@ -92,7 +92,9 @@ class ListingTests(unittest.TestCase):
     def test_groups_cover_every_action_once_in_order(self):
         rows = self.api.list_actions()
         groups = ui_format.action_groups(rows)
-        self.assertEqual([name for name, _ in groups], ['计算器', '记事本'])
+        apps = list(dict.fromkeys(row['app'] for row in rows))  # no fixed count of apps
+        self.assertEqual([name for name, _ in groups], apps)
+        self.assertLess(apps.index('计算器'), apps.index('记事本'))
         self.assertEqual([i for _, items in groups for i in items], list(range(len(rows))))
         for row in rows:
             name = ui_format.action_name(row)

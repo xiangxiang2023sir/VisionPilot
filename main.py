@@ -125,7 +125,7 @@ class App:
         px=self.kit.px
         note=tk.Frame(self.root,bg='#fff4d6')
         note.pack(fill='x')
-        ui_kit.text(note,'离线演示：只操作模拟的计算器和记事本，不会启动程序、控制鼠标键盘或调用模型。'
+        ui_kit.text(note,'离线演示：只操作模拟窗口，不会启动程序、控制鼠标键盘或调用模型。'
                     '示教只保存在内存，关闭后清空。真实操作请用 Start.bat。',
                     bg='#fff4d6',fg='#6b4a00',font=ui_kit.SMALL).pack(fill='x',padx=px(16),pady=px(5))
 

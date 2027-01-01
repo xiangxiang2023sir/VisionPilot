@@ -59,7 +59,7 @@ def open_panel(app):
     listing=tk.Frame(left,bg=P['surface'])
     listing.pack(fill='both',expand=True,padx=(px(6),px(2)),pady=(0,px(8)))
     tree=ttk.Treeview(listing,show='tree',selectmode='browse',height=11)
-    tree.column('#0',width=px(290),stretch=True)
+    tree.column('#0',width=px(320),stretch=True)
     bar=ttk.Scrollbar(listing,command=tree.yview)
     tree.configure(yscrollcommand=bar.set)
     bar.pack(side='right',fill='y')

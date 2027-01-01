@@ -133,7 +133,7 @@ parameters 仅支持空对象或 `{"text":"string"}`。value 和 equals 可使�
 
 ### 0.8.0 本地文字提交
 
-0.4 配置的 `focused_uia_edit` 用于已经获得焦点、可由 Windows UI Automation 读回 Value 的输入框。定位保存客户区内的 `rect`（左、上、宽、高）、客户区的 `width` 和 `height`、`dpi`，以及控件存在时的 `id`。执行中另外核对控件运行时身份和原生输入焦点。输入框必须为空。
+0.4 配置的 `focused_uia_edit` 用于已经获得焦点的输入框。自绘输入框通过 Windows UI Automation 读回 Value，标准 Windows 原生单行编辑框通过限时的 Win32 消息只读回读。定位保存客户区内的 `rect`（左、上、宽、高）、客户区的 `width` 和 `height`、`dpi`，以及控件存在时的 `id` 或原生路径的 `native_class`。执行中另外核对控件运行时身份和原生输入焦点。输入框必须为空。
 
 `SUBMIT_TEXT` 紧跟同目标、同预期文字的 `READ_TEXT`，并在回车前再次读回完整文字。回车只尝试一次。若流程到这里结束，返回 `PENDING`，表示提交已尝试，仍需验证结果页。片名可用 `${text}` 参数复用。应用搜索服务本身可能需要联网，流程不调用视觉模型。
 

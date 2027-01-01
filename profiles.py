@@ -167,10 +167,13 @@ class Profile:
                 strings(loc['classes'])
                 check(kind=='input','编辑区类型错误')
             elif method=='focused_uia_edit':
-                fields(loc,'method rect width height dpi','id')
+                fields(loc,'method rect width height dpi','id native_class')
                 check(app['schema_version']=='0.4' and kind=='input','UIA 输入框需要 0.4 配置')
                 if 'id' in loc:
                     text(loc['id'],128)
+                if 'native_class' in loc:
+                    text(loc['native_class'],128)
+                    check('id' not in loc,'原生单行输入框不使用 AutomationId')
                 number(loc['width'],100,10000)
                 number(loc['height'],60,10000)
                 number(loc['dpi'],72,480)

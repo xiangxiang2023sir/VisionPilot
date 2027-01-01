@@ -211,7 +211,27 @@ def focused_edit(win,hwnd,probe,guard,limit):
     guard()
     focus=focus_info(win,hwnd).focus
     x,y,width,height=win.box_of(hwnd)
-    item=probe.query(hwnd,f'@focused-edit {focus}',guard,limit)
+    cls=win.window_class(focus)
+    native=cls.lower()=='edit' or cls.lower().startswith('windowsforms10.edit.')
+    if native:
+        style=win.bind(win.U,'GetWindowLongW',W.LONG,W.HWND,C.c_int)(focus,-16)
+        if (focus==hwnd or win.pid(focus)!=win.pid(hwnd) or not win.visible(focus)
+                or style & (0x0004|0x0020|0x0800|0x08000000)):
+            raise Blocked('E2002','焦点不是可用的原生单行输入框')
+        rect=W.RECT()
+        if not win.window_rect(focus,C.byref(rect)):
+            raise Blocked('E2002','无法定位原生输入框')
+        msg=win.bind(win.U,'SendMessageTimeoutW',C.c_ssize_t,W.HWND,W.UINT,W.WPARAM,
+                     win.P,W.UINT,W.UINT,C.POINTER(C.c_size_t))
+        buf=C.create_unicode_buffer(164)
+        chars=C.c_size_t()
+        if (not msg(focus,0x000D,len(buf),C.byref(buf),2,500,C.byref(chars))
+                or chars.value>=len(buf)-1):
+            raise Blocked('E2002','无法完整读取原生输入框')
+        item=dict(x=rect.left,y=rect.top,w=rect.right-rect.left,h=rect.bottom-rect.top,
+                  runtime=[focus],value=buf.value,native_class=cls)
+    else:
+        item=probe.query(hwnd,f'@focused-edit {focus}',guard,limit)
     guard()
     if focus_info(win,hwnd).focus!=focus:
         raise Blocked('E1004','读取期间原输入框失去焦点')
@@ -233,6 +253,8 @@ def focused_edit(win,hwnd,probe,guard,limit):
     locator=dict(method='focused_uia_edit',rect=rect,width=width,height=height,dpi=dpi)
     if item.get('id'):
         locator['id']=item['id']
+    if native:
+        locator['native_class']=cls
     return locator,tuple(item['runtime']),item['value']
 
 

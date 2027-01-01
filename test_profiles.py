@@ -242,12 +242,31 @@ class PortTests(unittest.TestCase):
         self.w.keys.assert_called_once_with('三体')
 
     def test_focused_uia_probe_uses_native_focus_and_rejects_a_changed_handle(self):
+        self.w.window_class=lambda hwnd:'Chrome_RenderWidgetHostHWND' if hwnd==39 else self.cls
         def changed(handle,name,guard,limit):
             self.assertEqual((handle,name),(10,'@focused-edit 39'))
             self.editor=40
             return dict(id='Query',runtime=[1,2],value='',x=70,y=120,w=100,h=25)
         self.probe.query.side_effect=changed
         with self.assertRaisesRegex(Halt,'失去焦点'):
+            focused_edit(self.w,10,self.probe,lambda:None,1)
+
+    def test_focused_native_single_line_read_does_not_depend_on_uia(self):
+        from ctypes import wintypes as W
+        self.style=0
+        self.typed='三体'
+        def window_rect(hwnd,ptr):
+            rect=C.cast(ptr,C.POINTER(W.RECT)).contents
+            rect.left,rect.top,rect.right,rect.bottom=70,120,170,145
+            return True
+        self.w.window_rect=window_rect
+        bind=self.w.bind
+        self.w.bind=lambda lib,name,*args:(lambda hwnd:96) if name=='GetDpiForWindow' else bind(lib,name,*args)
+        locator,key,value=focused_edit(self.w,10,self.probe,lambda:None,1)
+        self.assertEqual((locator['native_class'],locator['rect'],key,value),('Edit',[20,20,100,25],(39,),'三体'))
+        self.probe.query.assert_not_called()
+        self.style=0x20
+        with self.assertRaisesRegex(Halt,'可用的原生单行输入框'):
             focused_edit(self.w,10,self.probe,lambda:None,1)
 
     def test_guarded_skill_requires_start_value_and_observed_change(self):

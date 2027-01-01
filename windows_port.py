@@ -66,11 +66,32 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                     $el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
                     $el.Current.NativeWindowHandle -eq $focusHwnd.ToInt64())
       if (!$nativeEdit) { $el = [System.Windows.Automation.AutomationElement]::FocusedElement }
-      if ($null -eq $el) { [Console]::WriteLine('{"edit_error":"no_focus"}'); continue }
+      $reportedKind = if ($null -ne $el) { $el.Current.ControlType.ProgrammaticName } else { 'none' }
+      if (!$nativeEdit -and $reportedKind -ne 'ControlType.Edit') {
+        # Some hosted accessibility trees report focus on a container from
+        # FocusedElement while exposing the focused Edit under the bound root.
+        $filter = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+          [System.Windows.Automation.ControlType]::Edit)
+        $edits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
+        $focused = @()
+        foreach ($edit in $edits) {
+          if ($edit.Current.HasKeyboardFocus) { $focused += $edit }
+          if ($focused.Count -gt 1) { break }
+        }
+        if ($focused.Count -ne 1) {
+          [Console]::WriteLine((@{edit_error='not_edit'; reported_kind=$reportedKind;
+              edit_count=$edits.Count; focused_edit_count=$focused.Count} | ConvertTo-Json -Compress))
+          continue
+        }
+        $el = $focused[0]
+      }
       $c = $el.Current
       if ($c.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or
           !$c.IsEnabled -or $c.IsOffscreen -or $c.IsPassword) {
-        [Console]::WriteLine('{"edit_error":"not_edit"}'); continue
+        [Console]::WriteLine((@{edit_error='not_edit'; reported_kind=$reportedKind;
+            offscreen=$c.IsOffscreen; enabled=$c.IsEnabled; password=$c.IsPassword} | ConvertTo-Json -Compress))
+        continue
       }
       if (!$nativeEdit -and !$c.HasKeyboardFocus) {
         [Console]::WriteLine('{"edit_error":"no_focus"}'); continue
@@ -240,7 +261,14 @@ def focused_edit(win,hwnd,probe,guard,limit):
                   'not_edit':'当前焦点不是可见的普通编辑控件',
                   'wrong_window':'焦点输入框不在目标窗口内',
                   'no_value':'焦点输入框未提供可写的 UIA ValuePattern'}
-        raise Blocked('E2002',messages.get(item['edit_error'],'无法读取焦点输入框'))
+        reason=messages.get(item['edit_error'],'无法读取焦点输入框')
+        if item.get('reported_kind'):
+            reason+=f" · 系统焦点类型 {item['reported_kind']}"
+        if 'edit_count' in item:
+            reason+=f" · 编辑控件 {item['edit_count']} · 有焦点编辑控件 {item['focused_edit_count']}"
+        if 'offscreen' in item:
+            reason+=f" · 屏外 {item['offscreen']} · 启用 {item['enabled']} · 密码框 {item['password']}"
+        raise Blocked('E2002',reason)
     if win.box_of(hwnd)!=(x,y,width,height):
         raise Blocked('E2003','读取期间窗口位置或大小变化')
     rect=[item['x']-x,item['y']-y,item['w'],item['h']]

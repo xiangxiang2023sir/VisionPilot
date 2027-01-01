@@ -60,19 +60,27 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       continue
     }
     if ($parts[1] -eq '@focused-edit') {
-      $prop = [System.Windows.Automation.AutomationElement]::HasKeyboardFocusProperty
-      $filter = [System.Windows.Automation.PropertyCondition]::new($prop,$true)
-      $matches = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
-      if ($matches.Count -ne 1) { throw 'focus not unique' }
-      $el = $matches[0]
+      $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+      if ($null -eq $el) { [Console]::WriteLine('{"edit_error":"no_focus"}'); continue }
       $c = $el.Current
       if ($c.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or
           !$c.HasKeyboardFocus -or !$c.IsEnabled -or $c.IsOffscreen -or $c.IsPassword) {
-        throw 'not an accessible edit'
+        [Console]::WriteLine('{"edit_error":"not_edit"}'); continue
       }
+      $rootId = $root.GetRuntimeId() -join ','
+      if (!$rootId) { [Console]::WriteLine('{"edit_error":"wrong_window"}'); continue }
+      $walk = [System.Windows.Automation.TreeWalker]::RawViewWalker
+      $ancestor = $el
+      $belongs = $false
+      for ($i=0; $i -lt 64 -and $null -ne $ancestor; $i++) {
+        if (($ancestor.GetRuntimeId() -join ',') -eq $rootId) { $belongs = $true; break }
+        $ancestor = $walk.GetParent($ancestor)
+      }
+      if (!$belongs) { [Console]::WriteLine('{"edit_error":"wrong_window"}'); continue }
       $value = $null
       if (!$el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or
-          $value.Current.IsReadOnly) { throw 'no writable value' }
+          $value.Current.IsReadOnly) { [Console]::WriteLine('{"edit_error":"no_value"}'); continue }
+      if (!$el.Current.HasKeyboardFocus) { [Console]::WriteLine('{"edit_error":"no_focus"}'); continue }
       $r = $c.BoundingRectangle
       $item = @{id=$c.AutomationId; runtime=@($el.GetRuntimeId()); value=$value.Current.Value;
                 x=[int]$r.X;y=[int]$r.Y;w=[int]$r.Width;h=[int]$r.Height}
@@ -183,6 +191,12 @@ def focused_edit(win,hwnd,probe,guard,limit):
     x,y,width,height=win.box_of(hwnd)
     item=probe.query(hwnd,'@focused-edit',guard,limit)
     guard()
+    if 'edit_error' in item:
+        messages={'no_focus':'未找到仍持有焦点的输入框',
+                  'not_edit':'当前焦点不是可见的普通编辑控件',
+                  'wrong_window':'焦点输入框不在目标窗口内',
+                  'no_value':'焦点输入框未提供可写的 UIA ValuePattern'}
+        raise Blocked('E2002',messages.get(item['edit_error'],'无法读取焦点输入框'))
     if win.box_of(hwnd)!=(x,y,width,height):
         raise Blocked('E2003','读取期间窗口位置或大小变化')
     rect=[item['x']-x,item['y']-y,item['w'],item['h']]

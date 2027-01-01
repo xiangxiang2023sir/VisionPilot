@@ -12,6 +12,7 @@ import time
 from core import Halt
 from engine import Blocked,Unavailable
 import hotkeys
+import navigation
 from profiles import KEYS
 
 
@@ -157,6 +158,7 @@ class WindowsPort:
         self.probe=None
         self.editor=None
         self.frame=None
+        self.route=None
 
     def close(self):
         if self.probe:
@@ -167,7 +169,19 @@ class WindowsPort:
         return self.desk.cancel.is_set() or self.win.pressed(0x77)
 
     def wait(self,seconds):
-        self.desk.delay(seconds)
+        try:self.desk.delay(seconds)
+        except Halt:
+            self.check_unexpected()
+            raise
+
+    def check_unexpected(self):
+        if self.stopped():return
+        w,d=self.win,self.desk
+        front=w.foreground()
+        if front and front!=d.hwnd:
+            if w.pid(front)==d.proc:
+                navigation.reject(f'未登记的前台窗口 HWND 0x{front:X} · 类名 {w.window_class(front)}')
+            raise Blocked('E1004',f'其他进程取得前台 HWND 0x{front:X} · PID {w.pid(front)}')
 
     def snapshot(self):
         self.frame=self.desk.capture()
@@ -177,7 +191,10 @@ class WindowsPort:
         self.guard()
 
     def preflight(self,plan):
-        # Check all visible controls before even the first key (e.g. Escape).
+        if plan.pages and not self.route:
+            self.route=navigation.Route(self.win,self.desk)
+            self.guard()
+        # Preflight only this segment. Future controls may not exist yet.
         seen=set()
         for step in plan.steps:
             target=step.get('target')
@@ -194,18 +211,43 @@ class WindowsPort:
         if time.monotonic()>=self.limit:raise Blocked('E3003','执行超时')
         try:d.guard()
         except Halt as exc:
+            self.check_unexpected()
             if w.foreground()!=d.hwnd:raise Blocked('E1004',str(exc)) from None
             raise
-        title=w.window_title(d.hwnd).casefold()
-        if (w.window_class(d.hwnd) not in self.page['classes']
-                or not any(title.endswith(t.casefold()) for t in self.page['titles'])
+        if (not navigation.matches(self.page,w.window_class(d.hwnd),w.window_title(d.hwnd))
                 or executable(w,d.proc).casefold() not in [s.casefold() for s in self.app['processes']]):
             raise Blocked('E2001','程序身份、窗口类名或标题不符合所选配置')
+        if self.route:self.route.check_bound(d.hwnd)
+        if not self.marker(d.hwnd,self.page,d.guard,self.limit):
+            raise Blocked('E2001','当前页面特征不符')
+        if 'marker' in self.page:
+            if time.monotonic()>=self.limit:raise Blocked('E3003','页面核验超时')
+            d.guard()
+            if self.route:self.route.check_bound(d.hwnd)
+            if not navigation.matches(self.page,w.window_class(d.hwnd),w.window_title(d.hwnd)):
+                raise Blocked('E2001','核对特征期间页面变化')
         rect=w.box_of(d.hwnd)
         if self.rect and self.rect!=rect:raise Blocked('E2003','运行中窗口位置或尺寸变化')
         self.rect=rect
         try:w.unobstructed(d.hwnd,rect)
         except Halt as exc:raise Blocked('E1003',str(exc)) from None
+
+    def marker(self,hwnd,page,guard,limit):
+        mark=page.get('marker')
+        if not mark:return True
+        if not self.probe:self.probe=Probe()
+        try:data=self.probe.query(hwnd,mark['id'],guard,limit)
+        except Unavailable:return False
+        guard()
+        return (data['kind']=='ControlType.'+mark['kind'].title() and
+                ('equals' not in mark or data['label']==mark['equals']))
+
+    def expect(self,via,dest):
+        # Arm before dispatch. Its normal final hit/focus checks are still last.
+        self.route.arm(self,via,dest)
+
+    def transition(self,via,dest,limit):
+        return self.route.transition(self,via,dest,limit)
 
     def inspect(self,c):
         if not self.probe:self.probe=Probe()

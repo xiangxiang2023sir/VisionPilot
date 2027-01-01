@@ -1,0 +1,18 @@
+{
+  "W001":{"name":"首页 → 详情 → 说明弹窗 → 详情 → 首页","page":"Home","parameters":{},"steps":[
+    {"step":10,"action":"CALL","target":"OpenDetail"},
+    {"step":20,"action":"TRANSITION","via":"same","page":"Detail"},
+    {"step":30,"action":"HOTKEY","focus":"non_edit","sequence":[["F3"]]},
+    {"step":40,"action":"TRANSITION","via":"owned","page":"Info"},
+    {"step":50,"action":"CALL","target":"CloseInfo"},
+    {"step":60,"action":"TRANSITION","via":"return","page":"Detail"},
+    {"step":70,"action":"PRESS","key":"ESC"},
+    {"step":80,"action":"TRANSITION","via":"same","page":"Home"}
+  ]},
+  "W002":{"name":"首页 → 独立报告窗口 → 首页","page":"Home","parameters":{},"steps":[
+    {"step":10,"action":"HOTKEY","focus":"non_edit","sequence":[["F5"]]},
+    {"step":20,"action":"TRANSITION","via":"new","page":"Report"},
+    {"step":30,"action":"PRESS","key":"ESC"},
+    {"step":40,"action":"TRANSITION","via":"return","page":"Home"}
+  ]}
+}

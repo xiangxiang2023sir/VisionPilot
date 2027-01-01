@@ -5,11 +5,13 @@ import uuid
 
 from core import Frame, Halt, require
 import engine
+from navigation import matches
 from pilot import Pilot
 import profiles
 
 CALC = (101, 1001, '计算器')
 NOTE = (102, 1002, '示例 - 记事本')
+LAB = (103, 1003, 'VisionPilot Lab - Home')
 BUTTONS = {'num1Button':'1', 'plusButton':'ADD', 'num2Button':'2', 'equalButton':'ENTER'}
 DIGITS = ('abcedf','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg')
 
@@ -25,7 +27,7 @@ class DemoPilot(Pilot):
         self.selected = False
 
     def _listing(self):
-        return [CALC, NOTE], ['[模拟] 计算器 · 0x65', '[模拟] 示例 - 记事本 · 0x66']
+        return [CALC, NOTE, LAB], ['[模拟] 计算器 · 0x65', '[模拟] 示例 - 记事本 · 0x66', '[模拟] 窗口练习 · 0x67']
 
     def _local_profiles(self):
         for key, doc in self.lessons.items():
@@ -47,6 +49,8 @@ class DemoPilot(Pilot):
 
     def describe_window(self, target):
         self._check_target(target)
+        if target == LAB:
+            return 'python.exe','TkTopLevel',LAB[2]
         if target == CALC:
             return 'Calculator.exe', 'ApplicationFrameWindow', CALC[2]
         return 'notepad.exe', 'Notepad', NOTE[2]
@@ -56,7 +60,7 @@ class DemoPilot(Pilot):
 
     def list_controls(self, target, point=None):
         require(target in self._windows,'请刷新窗口')
-        if target == NOTE:
+        if target != CALC:
             return [], [], None
         hit = button_at(*point) if point else None
         return list(BUTTONS), ['CalculatorResults'], hit
@@ -96,6 +100,10 @@ class DemoPilot(Pilot):
             box(148,100,4,28)
             box(336,105,28,4)
             box(336,119,28,4)
+        elif self.target == LAB:
+            box(32,24,336,18)
+            box(32,78,150,54,'388576')
+            box(218,78,150,54,'388576')
         elif self.text:
             box(14,20,min(370,len(self.text)*14),16,'2677cc' if self.selected else '18364d')
         return Frame('demo', (0,0,400,160), bytes(pixels), time.monotonic())
@@ -121,6 +129,19 @@ class DemoPort:
         self.sent = False
         self.frame = self.left = None
         self.replace = False
+        self.scene = {LAB:'Home',NOTE:'P001',CALC:'Calculator'}[api.target]
+        self.expected = None
+
+    def expect(self,via,dest):
+        self.expected = (via,dest)
+
+    def transition(self,via,dest,limit):
+        self.wait(.18)
+        if self.expected!=(via,dest):
+            raise engine.Blocked('E2004','模拟窗口不符合配置')
+        self.expected = None
+        self.frame = None
+        return '模拟窗口 · '+self.scene
 
     def stopped(self):
         return self.api.cancel.is_set()
@@ -128,7 +149,11 @@ class DemoPort:
     def check(self, app, page, limit):
         require(not self.stopped(),'演示已停止')
         title = self.api.target[2]
-        if not any(title.endswith(t) for t in page['titles']):
+        if self.api.target==LAB:title='VisionPilot Lab - '+self.scene
+        if self.scene=='Find':title='查找'
+        cls={LAB:'TkTopLevel',CALC:'ApplicationFrameWindow',NOTE:'Notepad'}[self.api.target]
+        if self.scene=='Find':cls='#32770'
+        if not matches(page,cls,title) or 'marker' in page:
             raise engine.Blocked('E2001','请选择对应的模拟窗口')
 
     def preflight(self, plan):
@@ -184,6 +209,20 @@ class DemoPort:
             sequence = [[BUTTONS.get(self.button(control))]]
         for chord in sequence:
             self.wait(.1)
+            if self.expected:
+                flow = {(LAB,'Home',('F2',)):('same','Detail'),
+                        (LAB,'Detail',('F3',)):('owned','Info'),
+                        (LAB,'Info',('ESC',)):('return','Detail'),
+                        (LAB,'Detail',('ESC',)):('same','Home'),
+                        (LAB,'Home',('F5',)):('new','Report'),
+                        (LAB,'Report',('ESC',)):('return','Home'),
+                        (NOTE,'P001',('CTRL','F')):('owned','Find'),
+                        (NOTE,'Find',('ESC',)):('return','P001')}
+                via,scene=flow.get((self.api.target,self.scene,tuple(chord)),(None,None))
+                require(via==self.expected[0],'模拟场景未定义此操作')
+                self.scene=scene
+                self.sent=True
+                continue
             key = chord[-1]
             if self.api.target==NOTE and chord==['CTRL','A']:
                 self.api.selected = True

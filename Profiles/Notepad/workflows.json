@@ -17,5 +17,18 @@
       {"step":10,"action":"HOTKEY","focus":"editor","sequence":[["CTRL","A"]]},
       {"step":20,"action":"READ_SELECTION","target":"C001"}
     ]
+  },
+  "W003": {
+    "name":"查找弹窗往返 · 正文须为三体测试",
+    "page":"P001",
+    "parameters":{},
+    "steps":[
+      {"step":10,"action":"READ_TEXT","target":"C001","equals":"三体测试"},
+      {"step":20,"action":"HOTKEY","focus":"editor","sequence":[["CTRL","F"]]},
+      {"step":30,"action":"TRANSITION","via":"owned","page":"Find"},
+      {"step":40,"action":"PRESS","key":"ESC"},
+      {"step":50,"action":"TRANSITION","via":"return","page":"P001"},
+      {"step":60,"action":"READ_TEXT","target":"C001","equals":"三体测试"}
+    ]
   }
 }

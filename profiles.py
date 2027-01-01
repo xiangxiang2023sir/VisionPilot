@@ -60,6 +60,7 @@ class Plan:
     name: str
     steps: tuple
     goal: dict | None
+    pages: dict | None = None
 
     def method_name(self,method):
         if method['action']=='HOTKEY':
@@ -76,6 +77,14 @@ class Plan:
         lines=[]
         for s in self.steps:
             action=s['action']
+            if action=='TRANSITION':
+                via={'same':'当前窗口换页','owned':'新弹窗','new':'新独立窗口','return':'回到原窗口'}[s['via']]
+                page=self.pages[s['page']]
+                marker=page.get('marker',{})
+                label=marker.get('id','')
+                if 'equals' in marker:label+='='+marker['equals']
+                lines.append(f"{s['step']}  {via} → {page['name']}  [{'/'.join(page['titles'])}] {label}".rstrip())
+                continue
             if action=='CHOOSE':
                 lines.append(f"{s['step']}  按顺序选一种方法，发出后不切换")
                 for i,m in enumerate(s['methods'],1):
@@ -108,11 +117,11 @@ def load(directory):
 class Profile:
     def __init__(self,app,pages,controls,functions,workflows):
         fields(app,'schema_version app_id name processes')
-        check(app['schema_version'] in ('0.1','0.2'),'不支持的标准版本')
+        check(app['schema_version'] in ('0.1','0.2','0.3'),'不支持的标准版本')
         identifier(app['app_id'])
         text(app['name'])
         for group in (pages,controls,functions,workflows):
-            minimum=0 if group is controls and app['schema_version']=='0.2' else 1
+            minimum=0 if group is controls and app['schema_version']!='0.1' else 1
             check(type(group) is dict and minimum<=len(group)<=128,'配置分组无效')
             for key in group:identifier(key)
         self.app,self.pages,self.controls,self.functions,self.workflows=app,pages,controls,functions,workflows
@@ -121,7 +130,16 @@ class Profile:
             for item in items:text(item)
         strings(app['processes'])
         for page in pages.values():
-            fields(page,'name classes titles')
+            fields(page,'name classes titles','exact marker' if app['schema_version']=='0.3' else '')
+            check(type(page.get('exact',False)) is bool,'页面 exact 必须为布尔值')
+            if 'marker' in page:
+                marker=page['marker']
+                fields(marker,'id kind','equals')
+                identifier(marker['id'])
+                check(marker['kind'] in ('button','text'),'页面特征只允许 UIA 按钮或文字')
+                if 'equals' in marker:
+                    check(marker['kind']=='text','仅文字特征支持相等判断')
+                    text(marker['equals'],80)
             text(page['name'])
             strings(page['classes'])
             strings(page['titles'])
@@ -163,6 +181,7 @@ class Profile:
             check(w['parameters'] in ({},{'text':'string'}),'只接受可选的 text 字符串参数')
             self.steps(w['steps'],w['page'],True)
             if 'goal' in w:
+                check(not any(s['action']=='TRANSITION' for s in w['steps']),'跨页流程不能跳过中间页面')
                 fields(w['goal'],'target equals')
                 self.control(w['goal']['target'],w['page'],('input','text'))
             self.compile(wid,'demo' if w['parameters'] else '')
@@ -185,17 +204,36 @@ class Profile:
     def steps(self,steps,page,allow_call):
         check(type(steps) is list and 1<=len(steps)<=32,'步骤数无效')
         prev=0
+        parents=[]
         for s in steps:
             action=s['action']
             number(s['step'],prev+1,9999)
             prev=s['step']
+            if action=='TRANSITION':
+                check(allow_call and self.app['schema_version']=='0.3','换页只能出现在 0.3 流程中')
+                fields(s,'step action via page')
+                dest=identifier(s['page'])
+                via=s['via']
+                check(dest in self.pages and dest!=page,'无效的目标页面')
+                check(via in ('same','owned','new','return'),'未知的窗口切换方式')
+                if via in ('owned','new'):
+                    check(self.pages[dest].get('exact'),'新窗口必须按完整标题匹配')
+                    check(len(parents)<3,'窗口嵌套超过三层')
+                    parents.append(page)
+                elif via=='return':
+                    check(parents and parents.pop()==dest,'必须按打开顺序逐层返回原页面')
+                else:
+                    check(self.pages[dest].get('exact') or 'marker' in self.pages[dest],
+                          '同窗口换页需完整标题或 UIA 特征')
+                page=dest
+                continue
             if allow_call and action=='CALL':
                 fields(s,'step action target')
                 f=self.functions.get(identifier(s['target']))
                 check(f and f['page']==page,'功能不存在或页面不符')
                 continue
             if action in ('HOTKEY','CHOOSE'):
-                check(self.app['schema_version']=='0.2','快捷键和多方法需使用 0.2 配置')
+                check(self.app['schema_version']!='0.1','快捷键和多方法需使用 0.2 及以上配置')
                 if action=='HOTKEY':
                     self.method({k:v for k,v in s.items() if k!='step'},page)
                 else:
@@ -205,7 +243,7 @@ class Profile:
                     for m in methods:self.method(m,page)
                 continue
             if action=='READ_SELECTION':
-                check(self.app['schema_version']=='0.2','选区检查需使用 0.2 配置')
+                check(self.app['schema_version']!='0.1','选区检查需使用 0.2 及以上配置')
                 fields(s,'step action target')
                 self.control(s['target'],page,('input',))
                 continue
@@ -246,7 +284,21 @@ class Profile:
             text(goal['equals'],80)
             check(flat[-1]['action']=='READ_TEXT' and all(flat[-1][k]==v for k,v in goal.items()),
                   '最后一步必须核实目标')
-        return Plan(self.app,self.pages[w['page']],self.controls,w['name'],tuple(flat),goal)
+        route=False
+        depth=0
+        for i,step in enumerate(flat):
+            if step['action']=='TRANSITION':
+                route=True
+                check(i>0 and flat[i-1]['action'] in ('CLICK','PRESS','HOTKEY','CHOOSE'),
+                      '页面切换须紧跟点击或按键')
+                trigger=flat[i-1]
+                check(all(len(m.get('sequence',[None]))==1 for m in trigger.get('methods',[trigger])),
+                      '用单组按键触发切换，不能在等待之前继续输入')
+                depth+={'new':1,'owned':1,'same':0,'return':-1}[step['via']]
+            if depth and step['action']=='SCREENSHOT':
+                raise Invalid('不能将子窗口截图用于原窗口')
+        return Plan(self.app,self.pages[w['page']],self.controls,w['name'],tuple(flat),goal,
+                    self.pages if route else None)
 
 
 if __name__=='__main__':

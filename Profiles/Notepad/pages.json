@@ -1,3 +1,4 @@
 {
-  "P001": {"name":"空白文档","classes":["Notepad"],"titles":["记事本","Notepad"]}
+  "P001": {"name":"空白文档","classes":["Notepad"],"titles":["记事本","Notepad"]},
+  "Find":{"name":"查找弹窗","classes":["#32770"],"titles":["查找","Find"],"exact":true}
 }

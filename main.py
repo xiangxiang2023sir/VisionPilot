@@ -18,7 +18,7 @@ class App:
         self.api=api
         self.root=root
         if api.demo:root.bind('<F8>',lambda _:self.stop())
-        root.title('VisionPilot   /   Windows 视觉操作台   0.5.1'+('    [离线演示]' if api.demo else ''))
+        root.title('VisionPilot   /   Windows 视觉操作台   0.6.0'+('    [离线演示]' if api.demo else ''))
         W,H=root.winfo_screenwidth(),root.winfo_screenheight()
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)

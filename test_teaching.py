@@ -94,6 +94,8 @@ class ShortcutTests(unittest.TestCase):
         p=test_profiles.notepad()
         p.app['schema_version']='0.1'
         p.workflows.pop('W002')
+        p.workflows.pop('W003')
+        p.pages.pop('Find')
         legacy=profiles.Profile(p.app,p.pages,p.controls,p.functions,p.workflows)
         self.assertIn('INPUT',legacy.compile('W001','测试').preview())
         doc=lesson([shortcut(['A'])])

@@ -99,6 +99,17 @@ def player_layer(hwnd,other):
     return bool(proc and pid(other)==proc and get_window(other,GW_OWNER)==hwnd
                 and window_title(other)==PLAYER_TITLE)
 
+def process_windows(proc):
+    """All visible top-level handles, including untitled dialogs and owned windows."""
+    handles=set()
+    @enum_cb
+    def collect(hwnd,_):
+        if pid(hwnd)==proc and visible(hwnd) and not cloaked(hwnd):
+            handles.add(hwnd)
+        return 1
+    require(enum(collect,0),'无法枚举进程窗口')
+    return frozenset(handles)
+
 def listing():
     """Return selectable window tuples and their unique, aligned display labels."""
     items=[]
@@ -300,8 +311,13 @@ class Desktop:
         self.active=True
         self.guard()
 
-    def guard(self):
+    def check_intervention(self):
         require(not self.cancel.is_set() and not pressed(0x77),'用户停止')
+        require(not any(pressed(k) for k in (1,2,4,16,17,18,91,92)),'检测到鼠标按键或修饰键，停止')
+        require(self.pointer is None or mouse_position()==self.pointer,'检测到鼠标移动，已交还控制')
+
+    def guard(self):
+        self.check_intervention()
         require(pid(self.hwnd)==self.proc and not minimized(self.hwnd),'目标已退出或最小化')
         front=foreground()
         if front!=self.hwnd:
@@ -313,8 +329,6 @@ class Desktop:
                         if front else '当前无前台窗口')
                 raise Halt('目标失去焦点 · '+detail)
             self.layer_focused=True
-        require(not any(pressed(k) for k in (1,2,4,16,17,18,91,92)),'检测到鼠标按键或修饰键，停止')
-        require(self.pointer is None or mouse_position()==self.pointer,'检测到鼠标移动，已交还控制')
 
     def delay(self,seconds):
         end=time.monotonic()+seconds

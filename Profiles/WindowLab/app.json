@@ -1,0 +1,6 @@
+{
+  "schema_version":"0.3",
+  "app_id":"window_lab",
+  "name":"窗口练习",
+  "processes":["python.exe","pythonw.exe"]
+}

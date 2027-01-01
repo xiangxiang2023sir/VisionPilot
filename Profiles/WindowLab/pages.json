@@ -1,0 +1,6 @@
+{
+  "Home":{"name":"练习首页","classes":["TkTopLevel"],"titles":["VisionPilot Lab - Home"],"exact":true},
+  "Detail":{"name":"详情页","classes":["TkTopLevel"],"titles":["VisionPilot Lab - Detail"],"exact":true},
+  "Info":{"name":"说明弹窗","classes":["TkTopLevel"],"titles":["VisionPilot Lab - Info"],"exact":true},
+  "Report":{"name":"独立报告窗口","classes":["TkTopLevel"],"titles":["VisionPilot Lab - Report"],"exact":true}
+}

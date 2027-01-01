@@ -1,0 +1,8 @@
+{
+  "OpenDetail":{"name":"打开详情","page":"Home","steps":[
+    {"step":10,"action":"HOTKEY","focus":"non_edit","sequence":[["F2"]]}
+  ]},
+  "CloseInfo":{"name":"关闭说明","page":"Info","steps":[
+    {"step":10,"action":"PRESS","key":"ESC"}
+  ]}
+}

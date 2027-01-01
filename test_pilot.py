@@ -32,7 +32,7 @@ def drain(api):
 class APIContract(unittest.TestCase):
     def setUp(self):
         self.api = DemoPilot()
-        self.calc, self.note = [r['target'] for r in self.api.list_windows()]
+        self.calc, self.note, self.lab = [r['target'] for r in self.api.list_windows()]
         self.rows = self.api.list_actions()
 
     def preview(self):
@@ -50,10 +50,10 @@ class APIContract(unittest.TestCase):
         return self.api.get_status()['result']
 
     def test_catalog_separate_same_workflow_id(self):
-        self.assertEqual(len(self.rows),7)
-        self.assertEqual(len(set(a['id'] for a in self.rows)),7)
+        self.assertEqual(len(self.rows),10)
+        self.assertEqual(len(set(a['id'] for a in self.rows)),10)
         apps = self.api.list_apps()
-        self.assertEqual(sorted(len(a['actions']) for a in apps),[2,5])
+        self.assertEqual(sorted(len(a['actions']) for a in apps),[2,3,5])
         json.dumps([apps,self.rows,self.preview(),self.api.get_status()])
 
     def test_declined_preview_cannot_be_reused(self):
@@ -126,13 +126,13 @@ class APIContract(unittest.TestCase):
             self.assertIsNone(saved['job'])
             self.assertEqual(self.api.number,'3')
             self.assertEqual(self.api.list_actions()[-1]['id'],saved['id'])
-            self.assertEqual(len(DemoPilot().list_actions()),7)
+            self.assertEqual(len(DemoPilot().list_actions()),10)
             with self.assertRaises(Halt):
                 self.api.delete_lesson(saved['id'])
             with self.assertRaises(Halt):
                 self.api.delete_lesson(CALC+'W001',confirmed=True)
             self.api.delete_lesson(saved['id'],confirmed=True)
-            self.assertEqual(len(self.api.list_actions()),7)
+            self.assertEqual(len(self.api.list_actions()),10)
 
     def test_save_and_execute_once(self):
         ticket = self.lesson(verify='integer',result_id='CalculatorResults',expected='7')['ticket']

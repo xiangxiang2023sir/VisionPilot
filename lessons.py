@@ -78,6 +78,26 @@ def build(name,exe,cls,title,methods,verify='manual',result_id='',expected='',*,
     return doc
 
 
+def build_route(name,exe,source,destination,via,method):
+    """Compile one observed handoff using the ordinary profile interpreter."""
+    pf.check(via in ('same','owned','new'),'不支持的学习切换方式')
+    pages={key:dict(name=window.title,classes=[window.cls],titles=[window.title],exact=True)
+           for key,window in (('P1',source),('P2',destination))}
+    controls={}
+    if method['action']=='CLICK':
+        controls['B1']=dict(name=method['target'],page_id='P1',type='button',
+                            locator=dict(method='uia',id=method['target']))
+        method=dict(action='CLICK',target='B1')
+    doc=dict(app=dict(schema_version='0.4',app_id='lesson',name=exe,processes=[exe]),
+             pages=pages,controls=controls,
+             functions=dict(F1=dict(name=name,page='P1',steps=[dict(step=10,**method)])),
+             workflows=dict(W1=dict(name=name,page='P1',parameters={},steps=[
+                 dict(step=10,action='CALL',target='F1'),
+                 dict(step=20,action='TRANSITION',via=via,page='P2')])))
+    pf.Profile(**doc)
+    return doc
+
+
 def save(doc):
     pf.Profile(**doc)
     directory=root()

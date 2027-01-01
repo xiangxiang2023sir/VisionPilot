@@ -210,6 +210,93 @@ class LiveAdapterContract(unittest.TestCase):
         self.api = WindowsPilot(w)
         self.api.list_windows()
 
+    def test_route_observation_compiles_owned_window_and_saves_without_input(self):
+        w=self.win
+        w.GW_OWNER=4
+        w.Desktop.return_value.hwnd=10
+        w.Desktop.return_value.proc=100
+        w.cloaked.return_value=False
+        w.window_class.side_effect=lambda hwnd:'Lab' if hwnd==10 else 'Dialog'
+        w.window_title.side_effect=lambda hwnd:'计算器' if hwnd==10 else '关于计算器'
+        w.box_of.side_effect=lambda hwnd:(0,0,450,300) if hwnd==10 else (20,20,220,180)
+        w.get_window.side_effect=lambda hwnd,flag:0 if hwnd==10 else 10
+        w.foreground.return_value=10
+        w.process_windows.return_value={10}
+        method=dict(action='HOTKEY',focus='non_edit',sequence=[['F2']])
+        with patch('windows_runtime.executable',return_value='Calculator.exe'), \
+                patch('lessons.save',return_value=Path('test.json')) as save:
+            token=self.api.begin_route_observation(self.target,'打开关于',method)
+            method['sequence'][0][0]='F4'
+            w.foreground.return_value=20
+            w.process_windows.return_value={10,20}
+            preview=self.api.finish_route_observation(token)
+            self.assertIn('HOTKEY  F2',preview['preview'])
+            self.assertIn('新弹窗',preview['preview'])
+            self.assertIn('关于计算器',preview['preview'])
+            save.assert_not_called()
+            w.foreground.return_value=10
+            w.process_windows.return_value={10}
+            saved=self.api.teach(preview['ticket'],confirmed=True)
+            self.assertEqual(saved['id'],'lesson/test/W1')
+            self.assertIsNone(saved['job'])
+            steps=save.call_args.args[0]['workflows']['W1']['steps']
+            self.assertEqual(steps[-1],dict(step=20,action='TRANSITION',via='owned',page='P2'))
+            with self.assertRaises(Halt):
+                self.api.finish_route_observation(token)
+        w.Desktop.return_value.perform.assert_not_called()
+        w.activate.assert_not_called()
+
+    def test_route_observation_rejects_preexisting_window_and_new_ambiguous_windows(self):
+        w=self.win
+        w.GW_OWNER=4
+        w.Desktop.return_value.hwnd=10
+        w.Desktop.return_value.proc=100
+        w.cloaked.return_value=False
+        w.window_class.return_value='Lab'
+        w.window_title.side_effect=lambda hwnd:'计算器' if hwnd==10 else '详情'
+        w.box_of.return_value=(0,0,450,300)
+        w.get_window.return_value=0
+        method=dict(action='HOTKEY',focus='non_edit',sequence=[['F2']])
+        with patch('windows_runtime.executable',return_value='Calculator.exe'):
+            for before,after in (({10,20},{10,20}),({10},{10,20,30})):
+                with self.subTest(before=before,after=after):
+                    w.foreground.return_value=10
+                    w.process_windows.return_value=before
+                    token=self.api.begin_route_observation(self.target,'打开详情',method)
+                    w.foreground.return_value=20
+                    w.process_windows.return_value=after
+                    with self.assertRaisesRegex(Halt,'唯一新增'):
+                        self.api.finish_route_observation(token)
+
+    def test_observed_same_window_route_replays_with_existing_engine(self):
+        import engine
+        from demo import DemoPort, LAB
+        w=self.win
+        source=(10,100,LAB[2])
+        w.listing.return_value=([source],['练习'])
+        self.api.list_windows()
+        w.GW_OWNER=4
+        w.Desktop.return_value.hwnd=10
+        w.Desktop.return_value.proc=100
+        w.cloaked.return_value=False
+        w.window_class.return_value='TkTopLevel'
+        w.window_title.return_value=LAB[2]
+        w.box_of.return_value=(0,0,450,300)
+        w.get_window.return_value=0
+        w.foreground.return_value=10
+        w.process_windows.return_value={10}
+        with patch('windows_runtime.executable',return_value='python.exe'):
+            token=self.api.begin_route_observation(source,'打开详情',
+                dict(action='HOTKEY',focus='non_edit',sequence=[['F2']]))
+            w.window_title.return_value='VisionPilot Lab - Detail'
+            preview=self.api.finish_route_observation(token)
+        _,plan,_=self.api._consume(preview['ticket'],True,True)
+        demo=DemoPilot()
+        demo.target=LAB
+        result=engine.run(plan,DemoPort(demo),lambda line:None)
+        self.assertEqual(result.status,'SUCCESS')
+        self.assertTrue(result.executed and result.verified)
+
     def test_changed_pid_rejected_before_activation(self):
         self.win.pid.return_value = 123
         with self.assertRaises(Halt):

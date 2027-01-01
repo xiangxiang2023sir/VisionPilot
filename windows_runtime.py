@@ -5,11 +5,13 @@ import queue
 import subprocess
 import threading
 import time
+import uuid
 
 from core import Search, Halt, require
 import engine
 import hotkeys
 import lessons
+from navigation import Route
 from pilot import Pilot
 import playback
 import profiles
@@ -22,6 +24,7 @@ class WindowsPilot(Pilot):
     def __init__(self, win):
         super().__init__()
         self.win = win
+        self._route_observation = None
 
     def _listing(self):
         return self.win.listing()
@@ -56,6 +59,79 @@ class WindowsPilot(Pilot):
         task = profiles.text(task.strip() if isinstance(task,str) else task)
         require(vision and len(vision)==3, '请先配置视觉模型')
         return self._start('learn', target, task, Model(*vision), frame)
+
+    def begin_route_observation(self, target, name, method):
+        """Bind the starting state before one manually demonstrated input."""
+        self._check_target(target)
+        self._route_observation = self._draft = None
+        name = profiles.text(name)
+        profiles.check(type(method) is dict,'无效的切换触发动作')
+        exe, cls, title = self._describe(target)
+        w = self.win
+        require(w.foreground()==target[0] and title==target[2],'请在原页面取得前台后开始观察')
+        route = Route(w,w.Desktop(target,self.cancel))
+        source = route.current
+        require(source.title==title and source.cls==cls,'原窗口身份已变化')
+
+        def guard():
+            require(w.foreground()==source.hwnd,'观察开始时原窗口失去焦点')
+            route.check_bound(source.hwnd)
+            require(route.handles()==route.visible,'观察开始时应用窗口集合已变化')
+            route.clear(source)
+
+        guard()
+        if method.get('action')=='CLICK':
+            profiles.fields(method,'action target')
+            button = profiles.identifier(method['target'])
+            probe = Probe()
+            try:
+                item = probe.query(source.hwnd,button,guard,time.monotonic()+6)
+                require(item.get('kind')=='ControlType.Button','触发控件不是可用按钮')
+            finally:
+                probe.close()
+            trigger = dict(action='CLICK',target=button)
+        else:
+            profiles.fields(method,'action focus sequence')
+            require(method['action']=='HOTKEY' and method['focus'] in ('editor','non_edit')
+                    and type(method['sequence']) is list and len(method['sequence'])==1,
+                    '切换触发只支持一个按钮或一组快捷键')
+            hotkeys.validate(method['sequence'])
+            trigger = dict(action='HOTKEY',focus=method['focus'],sequence=[method['sequence'][0][:]])
+        guard()
+        token = uuid.uuid4().hex
+        self._route_observation = (token,self._number,time.monotonic()+90,target,name,exe,route,trigger)
+        return token
+
+    def finish_route_observation(self, token):
+        """Observe the resulting foreground window and return a saveable preview."""
+        self._idle()
+        observation,self._route_observation = self._route_observation,None
+        self._draft = None
+        require(observation is not None and token==observation[0],'切换观察已失效，请重新开始')
+        _, job, limit, target, name, exe, route, trigger = observation
+        require(job==self._number and time.monotonic()<limit and target in self._windows,
+                '观察期间已刷新目标、启动其他任务或超时')
+        w,source = self.win,route.current
+        hwnd = w.foreground()
+        require(hwnd,'当前无前台窗口')
+        destination = route.window(hwnd)
+        visible = route.handles()
+        if hwnd==source.hwnd:
+            require(visible==route.visible and destination.cls==source.cls and
+                    destination.rect==source.rect and destination.owner==source.owner and
+                    destination.title.casefold()!=source.title.casefold(),
+                    '同窗口换页需要保持布局且使用不同的完整标题')
+            via = 'same'
+        else:
+            require(hwnd not in route.visible and visible==route.visible|{hwnd}
+                    and route.window(source.hwnd)==source and destination.owner in (0,source.hwnd),
+                    '新窗口须为同一进程唯一新增的独立窗口或原窗口的直接弹窗')
+            via = 'owned' if destination.owner else 'new'
+        route.clear(destination)
+        require(w.foreground()==hwnd and route.window(hwnd)==destination and route.handles()==visible,
+                '目标窗口再次变化，请重新观察')
+        doc = lessons.build_route(name,exe,source,destination,via,trigger)
+        return self._preview(target,profiles.Profile(**doc).compile('W1'),doc)
 
     def _request_model(self, desk, request, *args):
         # The network thread can only publish a reply. All Windows work stays

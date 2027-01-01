@@ -1,7 +1,7 @@
 """Use the real profile compiler, engine, WindowsPort, Desk and handoff observer."""
 import unittest
 
-from core import Halt
+from core import Halt, Occluded
 from demo import DemoPilot, LAB, NOTE
 import engine
 import profiles
@@ -194,6 +194,28 @@ class NativeRoutes(unittest.TestCase):
     def test_external_cover(self):
         def cover(hwnd,rect):
             if hwnd==11:raise Halt('遮挡')
+        self.w.unobstructed.side_effect=cover
+        self.blocked('E1003')
+
+    def test_expected_popup_appearing_during_source_clear_is_reobserved(self):
+        self.on_open=lambda:(self.opened.remove(11),setattr(self,'front',10))
+        def cover(hwnd,rect):
+            if hwnd==10 and self.command==[(10,113),(10,114)] and 11 not in self.opened:
+                self.opened.add(11)
+                self.front=11
+                raise Occluded(11,'新窗口覆盖了原页面')
+        self.w.unobstructed.side_effect=cover
+        result=self.execute()
+        self.assertEqual(result.status,'SUCCESS',result)
+        self.assertEqual(self.command,[(10,113),(10,114),(11,27),(10,27)])
+
+    def test_foreign_blocker_stops_even_if_expected_popup_appears(self):
+        self.on_open=lambda:(self.opened.remove(11),setattr(self,'front',10))
+        def cover(hwnd,rect):
+            if hwnd==10 and self.command==[(10,113),(10,114)] and 11 not in self.opened:
+                self.opened.add(11)
+                self.front=11
+                raise Occluded(99,'其他窗口遮挡了原页面')
         self.w.unobstructed.side_effect=cover
         self.blocked('E1003')
 

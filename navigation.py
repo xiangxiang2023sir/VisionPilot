@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import time
 
-from core import Halt
+from core import Halt, Occluded
 from engine import Blocked
 
 
@@ -51,7 +51,7 @@ class Route:
         try:
             self.win.unobstructed(window.hwnd, window.rect)
         except Halt as exc:
-            raise Blocked('E1003', str(exc)) from None
+            raise Blocked('E1003', str(exc)) from exc
 
     def check_bound(self, hwnd):
         # Also catch non-activating, non-overlapping dialogs inside this process.
@@ -107,7 +107,20 @@ class Route:
                 if not added:
                     if candidate or front not in (0,None,source.hwnd):
                         reject('新窗口消失或切换到已有窗口')
-                    self.clear(source)
+                    try:
+                        self.clear(source)
+                    except Blocked as exc:
+                        blocker=exc.__cause__
+                        if not isinstance(blocker,Occluded):
+                            raise
+                        hwnd=blocker.hwnd
+                        owner=source.hwnd if via=='owned' else 0
+                        # The declared destination may appear between window
+                        # enumeration and the source's occlusion check.
+                        if (self.handles()-self.visible!={hwnd} or w.pid(hwnd)!=self.pid
+                                or (w.get_window(hwnd,w.GW_OWNER) or 0)!=owner
+                                or not matches(dest,w.window_class(hwnd),w.window_title(hwnd))):
+                            raise
                     return None
                 hwnd = next(iter(added))
                 if candidate and hwnd != candidate:

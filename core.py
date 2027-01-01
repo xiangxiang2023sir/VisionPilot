@@ -8,6 +8,12 @@ from dataclasses import dataclass
 class Halt(Exception):
     """Known stop condition, safe to display."""
 
+class Occluded(Halt):
+    """A specific window was found covering the checked region."""
+    def __init__(self,hwnd,message):
+        super().__init__(message)
+        self.hwnd=hwnd
+
 class PatchChanged(Halt):
     """Only a visual delta, never an expired frame or invalid geometry."""
     def __init__(self,ratio):

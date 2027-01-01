@@ -3,7 +3,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import os
 import time
-from core import Frame, Halt, PatchChanged, require
+from core import Frame, Halt, Occluded, PatchChanged, require
 import hover
 
 U=C.WinDLL('user32',use_last_error=True)
@@ -222,8 +222,8 @@ def unobstructed(hwnd,rect,control_point=None,*,review=None):
         if review and pid(other)==pid(hwnd):
             details+=f' · 所有者 0x{get_window(other,GW_OWNER) or 0:X}'
             details+=' · 有标题' if window_title(other) else ' · 无标题'
-        raise Halt(f'目标窗口可能被遮挡 · HWND 0x{other:X} · PID {pid(other)} · '
-                   f'类名 {window_class(other) or "未知"}{details}')
+        raise Occluded(other,f'目标窗口可能被遮挡 · HWND 0x{other:X} · PID {pid(other)} · '
+                             f'类名 {window_class(other) or "未知"}{details}')
     require(found,'未能确认目标窗口的遮挡状态，请刷新窗口后重试')
     if review:
         require(layers==[review.layer] and

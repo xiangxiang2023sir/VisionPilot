@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "app_id": "notepad",
   "name": "记事本",
   "processes": ["notepad.exe"]

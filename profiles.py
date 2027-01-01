@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import hotkeys
 
 ROOT = Path(__file__).resolve().parent / 'Profiles'
 KEYS = {'ESC':27, 'ENTER':13, 'ADD':107, 'SUBTRACT':109, **{str(i):48+i for i in range(10)}}
@@ -60,10 +61,29 @@ class Plan:
     steps: tuple
     goal: dict | None
 
+    def method_name(self,method):
+        if method['action']=='HOTKEY':
+            scope='正文' if method['focus']=='editor' else '非编辑区'
+            return f"HOTKEY  {hotkeys.describe(method['sequence'])}  [{scope}]"
+        c=self.controls[method['target']]
+        loc=c['locator']
+        where=loc.get('id',loc['method'])
+        if where=='anchor':
+            where=f"{loc['anchor']} ({loc['x']},{loc['y']})"
+        return f"CLICK  {c['name']} [{where}]"
+
     def preview(self):
         lines=[]
         for s in self.steps:
             action=s['action']
+            if action=='CHOOSE':
+                lines.append(f"{s['step']}  按顺序选一种方法，发出后不切换")
+                for i,m in enumerate(s['methods'],1):
+                    lines.append(f"    {i}. {self.method_name(m)}")
+                continue
+            if action=='HOTKEY':
+                lines.append(f"{s['step']}  {self.method_name(s)}")
+                continue
             target=''
             if 'target' in s:
                 c=self.controls[s['target']]
@@ -88,11 +108,12 @@ def load(directory):
 class Profile:
     def __init__(self,app,pages,controls,functions,workflows):
         fields(app,'schema_version app_id name processes')
-        check(app['schema_version']=='0.1','不支持的标准版本')
+        check(app['schema_version'] in ('0.1','0.2'),'不支持的标准版本')
         identifier(app['app_id'])
         text(app['name'])
         for group in (pages,controls,functions,workflows):
-            check(type(group) is dict and 1<=len(group)<=128,'配置分组无效')
+            minimum=0 if group is controls and app['schema_version']=='0.2' else 1
+            check(type(group) is dict and minimum<=len(group)<=128,'配置分组无效')
             for key in group:identifier(key)
         self.app,self.pages,self.controls,self.functions,self.workflows=app,pages,controls,functions,workflows
         def strings(items):
@@ -150,6 +171,17 @@ class Profile:
         c=self.controls.get(identifier(target))
         check(c and c['page_id']==page and c['type'] in types,'目标不存在或控件类型、页面错误')
 
+    def method(self,m,page):
+        if m['action']=='HOTKEY':
+            fields(m,'action sequence focus')
+            check(m['focus'] in ('non_edit','editor'),'请选择快捷键焦点条件')
+            try:hotkeys.validate(m['sequence'])
+            except ValueError as exc:raise Invalid(str(exc)) from None
+        else:
+            fields(m,'action target')
+            check(m['action']=='CLICK','备用操作只支持单击或快捷键')
+            self.control(m['target'],page,('button',))
+
     def steps(self,steps,page,allow_call):
         check(type(steps) is list and 1<=len(steps)<=32,'步骤数无效')
         prev=0
@@ -161,6 +193,21 @@ class Profile:
                 fields(s,'step action target')
                 f=self.functions.get(identifier(s['target']))
                 check(f and f['page']==page,'功能不存在或页面不符')
+                continue
+            if action in ('HOTKEY','CHOOSE'):
+                check(self.app['schema_version']=='0.2','快捷键和多方法需使用 0.2 配置')
+                if action=='HOTKEY':
+                    self.method({k:v for k,v in s.items() if k!='step'},page)
+                else:
+                    fields(s,'step action methods')
+                    methods=s['methods']
+                    check(type(methods) is list and 1<=len(methods)<=3,'需要 1～3 种执行方法')
+                    for m in methods:self.method(m,page)
+                continue
+            if action=='READ_SELECTION':
+                check(self.app['schema_version']=='0.2','选区检查需使用 0.2 配置')
+                fields(s,'step action target')
+                self.control(s['target'],page,('input',))
                 continue
             check(action in ACTIONS,'不允许的动作')
             arg=ACTIONS[action]
@@ -191,7 +238,8 @@ class Profile:
                     flat.append(dict(resolve(child),step=f"{s['step']}.{child['step']}"))
             else:
                 flat.append(resolve(s))
-        check(len(flat)<=32,'展开后超过 32 步')
+        cost=sum(max(len(m.get('sequence',[None])) for m in s.get('methods',[s])) for s in flat)
+        check(cost<=32,'展开后超过 32 步（每组快捷键占一步）')
         check(sum(s['action']=='INPUT' for s in flat)<=1,'一次最多输入一段文本')
         goal=resolve(w['goal']) if 'goal' in w else None
         if goal:

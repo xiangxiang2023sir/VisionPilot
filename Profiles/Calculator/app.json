@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "app_id": "calculator",
   "name": "计算器",
   "processes": ["CalculatorApp.exe", "Calculator.exe", "ApplicationFrameHost.exe"]

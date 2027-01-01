@@ -10,7 +10,8 @@ import threading
 import time
 
 from core import Halt
-from engine import Blocked
+from engine import Blocked,Unavailable
+import hotkeys
 from profiles import KEYS
 
 
@@ -34,9 +35,27 @@ while ($null -ne ($line = [Console]::ReadLine())) {
   try {
     $parts = $line.Split(' ')
     $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$parts[0]))
+    if ($parts[1] -eq '@catalog') {
+      $items = @()
+      foreach ($kind in @([System.Windows.Automation.ControlType]::Button,[System.Windows.Automation.ControlType]::Text)) {
+        $prop = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
+        $filter = [System.Windows.Automation.PropertyCondition]::new($prop,$kind)
+        $matchesInWindow = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
+        foreach ($el in $matchesInWindow) {
+          $c = $el.Current
+          if ($c.IsPassword -or $c.IsOffscreen -or !$c.IsEnabled -or $c.AutomationId -notmatch '^[A-Za-z][A-Za-z0-9_-]{0,47}$') {continue}
+          $r = $c.BoundingRectangle
+          $items += @{id=$c.AutomationId;kind=$kind.ProgrammaticName;x=[int]$r.X;y=[int]$r.Y;w=[int]$r.Width;h=[int]$r.Height}
+          if ($items.Count -ge 256) {break}
+        }
+      }
+      [Console]::WriteLine((@{items=$items} | ConvertTo-Json -Depth 4 -Compress))
+      continue
+    }
     $prop = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $filter = [System.Windows.Automation.PropertyCondition]::new($prop,[string]$parts[1])
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)
+    if ($all.Count -eq 0) { [Console]::WriteLine('{"missing":true}'); continue }
     if ($all.Count -ne 1) { throw 'not unique' }
     $c = $all[0].Current
     if ($c.IsOffscreen -or !$c.IsEnabled -or $c.IsPassword) { throw 'not readable' }
@@ -78,6 +97,7 @@ class Probe:
                 continue
             if not line:raise Blocked('E2002','本机 UI Automation 读取器不可用')
             data=json.loads(line.decode('utf-8-sig'))
+            if data=={'missing':True}:raise Unavailable('E2002',f'当前页面没有 {name}')
             if not data:raise Blocked('E2002',f'未唯一找到可用控件 {name}')
             return data
         raise Blocked('E3003','读取 Windows 控件超时')
@@ -195,12 +215,20 @@ class WindowsPort:
             raise Blocked('E2002','控件类型不符')
         return data
 
-    def edit_handle(self,c):
+    def focus_info(self):
         w,d=self.win,self.desk
         info=GuiInfo()
         info.size=C.sizeof(info)
         get=w.bind(w.U,'GetGUIThreadInfo',W.BOOL,W.DWORD,C.POINTER(GuiInfo))
         if not get(0,C.byref(info)):raise Blocked('E2002','无法确认前台输入焦点')
+        if not (info.active==d.hwnd and info.focus and
+                w.ancestor(info.focus,w.GA_ROOT)==d.hwnd and not info.menu):
+            raise Blocked('E1004','焦点不在当前窗口或有菜单打开')
+        return info
+
+    def edit_handle(self,c):
+        w,d=self.win,self.desk
+        info=self.focus_info()
         h=info.focus
         if not (h and info.active==d.hwnd and w.ancestor(h,w.GA_ROOT)==d.hwnd
                 and w.pid(h)==d.proc and w.window_class(h) in c['locator']['classes']
@@ -212,6 +240,41 @@ class WindowsPort:
             raise Blocked('E2002','请将焦点放在可编辑的多行正文')
         self.editor=h
         return h
+
+    def key_focus(self,scope):
+        w=self.win
+        info=self.focus_info()
+        h=info.focus
+        cls=w.window_class(h).lower()
+        if not cls:raise Blocked('E1004','无法读取焦点控件类型')
+        editing=bool(info.caret or 'edit' in cls or 'textbox' in cls or 'combobox' in cls)
+        if scope=='editor':
+            if not editing:raise Unavailable('E2002','当前焦点不在正文')
+            return self.edit_handle({'locator':{'classes':['Edit','RichEditD2DPT','RichEdit50W']}})
+        if editing:raise Unavailable('E2002','当前焦点位于编辑区')
+        return h
+
+    def eligible(self,method,c):
+        self.guard()
+        if method['action']=='HOTKEY':
+            self.key_focus(method['focus'])
+        else:
+            self.point(c)
+
+    def all_selected(self,c):
+        w=self.win
+        h=self.edit_handle(c)
+        # WM_GETTEXTLENGTH and EM_GETSEL return lengths and offsets only.
+        msg=w.bind(w.U,'SendMessageTimeoutW',C.c_ssize_t,W.HWND,W.UINT,W.WPARAM,
+                   w.P,W.UINT,W.UINT,C.POINTER(C.c_size_t))
+        length,result=C.c_size_t(),C.c_size_t()
+        start,end=W.DWORD(),W.DWORD()
+        if (not msg(h,0x000E,0,None,2,500,C.byref(length)) or
+                not msg(h,0x00B0,C.addressof(start),C.byref(end),2,500,C.byref(result))):
+            raise Blocked('E2002','无法核对正文选区')
+        self.guard()
+        self.edit_handle(c)
+        return length.value>0 and start.value==0 and end.value==length.value
 
     def read(self,c,limit):
         if c['type']=='input':
@@ -254,7 +317,22 @@ class WindowsPort:
     def dispatch(self,s,c,limit):
         d,w=self.desk,self.win
         op=s['action']
-        if op=='INPUT':
+        if op=='HOTKEY':
+            hotkeys.validate(s['sequence'])
+            original=None
+            for i,chord in enumerate(s['sequence']):
+                if i:self.wait(.14)
+                self.guard()
+                focused=self.key_focus(s['focus'])
+                if original is not None and focused!=original:
+                    raise Blocked('E1004','快捷键序列中焦点发生变化')
+                original=focused
+                if w.pressed(hotkeys.KEYS[chord[-1]]):
+                    raise Blocked('E3001','目标按键尚未松开')
+                d.guard()
+                self.sent=True
+                hotkeys.send(w,chord)
+        elif op=='INPUT':
             if self.read(c,limit)!='':raise Blocked('E2003','文档非空，停止输入')
             self.guard()
             self.edit_handle(c)

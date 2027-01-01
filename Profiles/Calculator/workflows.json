@@ -29,5 +29,27 @@
       {"step":70,"action":"CLICK","target":"C004"},
       {"step":80,"action":"READ_TEXT","target":"C005","equals":"4"}
     ]
+  },
+  "W004": {
+    "name":"键盘计算 1 + 2",
+    "page":"P001",
+    "parameters":{},
+    "steps":[
+      {"step":10,"action":"HOTKEY","focus":"non_edit","sequence":[["ESC"],["1"],["ADD"],["2"],["ENTER"]]},
+      {"step":20,"action":"READ_TEXT","target":"C005","equals":"3"}
+    ]
+  },
+  "W005": {
+    "name":"数字 2 · 键盘优先，按钮备用",
+    "page":"P001",
+    "parameters":{},
+    "steps":[
+      {"step":10,"action":"CALL","target":"F001"},
+      {"step":20,"action":"CHOOSE","methods":[
+        {"action":"HOTKEY","focus":"non_edit","sequence":[["2"]]},
+        {"action":"CLICK","target":"C003"}
+      ]},
+      {"step":30,"action":"READ_TEXT","target":"C005","equals":"2"}
+    ]
   }
 }

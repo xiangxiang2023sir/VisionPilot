@@ -10,6 +10,10 @@ class Blocked(Halt):
         self.code=code
 
 
+class Unavailable(Blocked):
+    """Known inapplicable method, before any input or pointer movement."""
+
+
 @dataclass(frozen=True)
 class Result:
     status: str
@@ -66,7 +70,23 @@ def run(plan,port,log,now=time.monotonic):
             else:guard()
             target=step.get('target','')
             log(f"{step['step']} · {op} {target}")
-            if op in ('PRESS','CLICK','HOVER','INPUT'):
+            if op=='CHOOSE':
+                # Never include dispatch or verification in the fallback loop.
+                for method in step['methods']:
+                    guard()
+                    try:
+                        port.eligible(method,plan.controls.get(method.get('target')))
+                    except Unavailable as exc:
+                        log(f"跳过 {method['action']} · {exc}")
+                        continue
+                    step=dict(method,step=step['step'])
+                    target=method.get('target','')
+                    op=method['action']
+                    log('选用 '+plan.method_name(method))
+                    break
+                else:
+                    raise Blocked('E2002','没有满足条件的执行方法')
+            if op in ('PRESS','CLICK','HOVER','INPUT','HOTKEY'):
                 checked=False
                 if op=='INPUT' and read(target)!='':
                     raise Blocked('E2003','编辑区已有内容，未覆盖或追加')
@@ -78,10 +98,15 @@ def run(plan,port,log,now=time.monotonic):
                 continue
             elif op=='SCREENSHOT':
                 port.snapshot()
-            elif op=='READ_TEXT':
+            elif op in ('READ_TEXT','READ_SELECTION'):
                 # Only retry observations. A delayed read must never replay input.
                 until=min(limit,now()+3)
-                while read(target)!=step['equals']:
+                while True:
+                    guard()
+                    if op=='READ_TEXT':
+                        if read(target)==step['equals']:break
+                    elif port.all_selected(plan.controls[target]):
+                        break
                     if now()>=until:raise Blocked('E3002','未读到预期结果')
                     port.wait(.15)
                 checked=True

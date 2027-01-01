@@ -45,7 +45,7 @@ class PlanTests(unittest.TestCase):
     def test_reject_bad_configs(self):
         folder=profiles.ROOT/'Calculator'
         cases=[
-            ('app',('schema_version',),'0.2'),
+            ('app',('schema_version',),'9.9'),
             ('app',('command',),'run'),
             ('app',('processes',),[]),
             ('pages',('P001','titles'),['']),

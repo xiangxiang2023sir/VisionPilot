@@ -1,0 +1,101 @@
+"""Build, validate and persist a single locally taught workflow."""
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import uuid
+
+import profiles as pf
+
+
+def root():
+    base=os.environ.get('LOCALAPPDATA')
+    if not base:raise pf.Invalid('未找到本机应用数据目录')
+    return Path(base)/'VisionPilot'/'Lessons'
+
+
+def catalog(items,point=None):
+    """Do not select ambiguous or unrepresentable AutomationIds."""
+    counts=Counter(i['id'] for i in items)
+    groups={'ControlType.Button':[],'ControlType.Text':[]}
+    hits=[]
+    for item in items:
+        kind=item['kind']
+        key=item['id']
+        if (kind not in groups or counts[key]!=1 or
+                not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,47}',key)):
+            continue
+        groups[kind].append(key)
+        if point and kind=='ControlType.Button':
+            x,y=point
+            if item['x']<=x<item['x']+item['w'] and item['y']<=y<item['y']+item['h']:
+                hits.append(key)
+    return (sorted(groups['ControlType.Button']),sorted(groups['ControlType.Text']),
+            hits[0] if len(hits)==1 else None)
+
+
+def build(name,exe,cls,title,methods,verify='manual',result_id='',expected=''):
+    pf.check(name.strip() and title.strip(),'请填写功能名称与窗口标题后缀')
+    controls={}
+    choices=[]
+    for method in methods:
+        if method.get('action')=='HOTKEY':
+            choices.append(method)
+        else:
+            key='B'+str(len(choices)+1)
+            controls[key]=dict(name=method.get('id','截图选点'),type='button',page_id='P1',locator=method)
+            choices.append(dict(action='CLICK',target=key))
+    steps=[dict(step=10,action='CALL',target='F1')]
+    if verify=='manual':
+        steps.append(dict(step=20,action='SCREENSHOT'))
+    elif verify=='selection':
+        controls['V1']=dict(name='当前文档',type='input',page_id='P1',
+            locator=dict(method='focused_editor',classes=['Edit','RichEditD2DPT','RichEdit50W']))
+        steps.append(dict(step=20,action='READ_SELECTION',target='V1'))
+    else:
+        pf.check(verify in ('integer','plain'),'核验方式无效')
+        controls['V1']=dict(name='目标读数',type='text',page_id='P1',
+                            locator=dict(method='uia',id=result_id,format=verify))
+        steps.append(dict(step=20,action='READ_TEXT',target='V1',equals=expected))
+    doc=dict(app=dict(schema_version='0.2',app_id='lesson',name=exe,processes=[exe]),
+             pages=dict(P1=dict(name=title,classes=[cls],titles=[title])),
+             controls=controls,
+             functions=dict(F1=dict(name=name,page='P1',steps=[dict(step=10,action='CHOOSE',methods=choices)])),
+             workflows=dict(W1=dict(name=name,page='P1',parameters={},steps=steps)))
+    pf.Profile(**doc)
+    return doc
+
+
+def save(doc):
+    pf.Profile(**doc)
+    directory=root()
+    directory.mkdir(parents=True,exist_ok=True)
+    path=directory/(uuid.uuid4().hex+'.json')
+    data=json.dumps(doc,ensure_ascii=False,indent=2).encode('utf-8')
+    pf.check(len(data)<=65536,'示教文件过大')
+    with tempfile.NamedTemporaryFile(dir=directory,delete=False) as f:
+        tmp=Path(f.name)
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
+
+
+def load(path):
+    try:
+        pf.check(not path.is_symlink() and path.stat().st_size<=65536,'示教文件无效')
+        doc=json.loads(path.read_text(encoding='utf8'),object_pairs_hook=pf.unique)
+        pf.fields(doc,'app pages controls functions workflows')
+        return pf.Profile(**doc)
+    except (KeyError,TypeError,AttributeError,RecursionError,ValueError,OSError) as exc:
+        raise pf.Invalid(f'示教文件 {path.name} 无效 · {exc}') from None
+
+
+def remove(path):
+    pf.check(path.parent==root() and re.fullmatch('[0-9a-f]{32}[.]json',path.name)
+             and not path.is_symlink(),'不能删除此文件')
+    path.unlink()

@@ -22,6 +22,56 @@ class DispatchTests(unittest.TestCase):
         app.selection=(1,2,3,4)
         self.ui.messagebox.askokcancel.return_value=True
 
+    def test_teach_ctrl_a_save_only(self):
+        from types import SimpleNamespace
+        panel=self.ui.teach_ui
+        win=self.ui.win
+        win.pid.return_value=4242
+        win.visible.return_value=True
+        win.window_class.return_value='Notepad'
+        win.window_title.return_value='Test - Notepad'
+        win.pressed.return_value=False
+        self.app.frame=None
+        fields=[MagicMock() for _ in range(4)]
+        name,title,capture,_=fields
+        name.get.return_value='全选'
+        title.get.return_value='Notepad'
+        combos=[MagicMock() for _ in range(4)]
+        for c,i in zip(combos,[1,0,1,0]):c.current.return_value=i
+        panel.tk.BooleanVar.return_value.get.return_value=False
+        panel.tk.Listbox.return_value.get.return_value=('快捷键序列','Windows 按钮','截图坐标')
+        panel.ttk.Entry.side_effect=fields
+        panel.ttk.Combobox.side_effect=combos
+        with patch.object(panel,'executable',return_value='notepad.exe'),patch.object(panel.lessons,'save') as save:
+            panel.open_panel(self.app,win)
+            record=next(c.args[1] for c in capture.bind.call_args_list if c.args[0]=='<KeyPress>')
+            event=SimpleNamespace(keycode=65,state=4|8)
+            record(event)
+            record(event)  # auto repeat
+            click=next(c.kwargs['command'] for c in panel.ttk.Button.call_args_list
+                       if c.kwargs.get('text')=='仅保存')
+            click()
+            save.assert_called_once()
+            doc=save.call_args.args[0]
+            methods=doc['functions']['F1']['steps'][0]['methods']
+            self.assertEqual(methods,[dict(action='HOTKEY',focus='editor',sequence=[['CTRL','A']])])
+            self.assertEqual(doc['workflows']['W1']['steps'][-1]['action'],'READ_SELECTION')
+            self.app.start.assert_not_called()
+
+    def test_pending_screenshot_is_read_only(self):
+        import engine
+        app=self.app
+        app.cancel.is_set.return_value=False
+        app.result_target=None
+        app.selection=None
+        result=engine.Result('PENDING',20,'SCREENSHOT','',True,False,10,'E3002','等待核实')
+        frame=MagicMock()
+        self.ui.App.finish(app,'profile',(result,frame))
+        self.assertIs(app.frame,frame)
+        self.assertIsNone(app.result_target)
+        self.ui.App.pick(app,MagicMock())
+        self.assertIsNone(app.selection)
+
     def test_empty_term_allowed_for_nontext_actions(self):
         for mode in ('capture','focus','move','enter'):
             with self.subTest(mode=mode):

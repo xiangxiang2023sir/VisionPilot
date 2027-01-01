@@ -8,5 +8,14 @@
       {"step":10,"action":"CALL","target":"F001"},
       {"step":20,"action":"READ_TEXT","target":"C001","equals":"${text}"}
     ]
+  },
+  "W002": {
+    "name":"Ctrl+A 全选并核对非空正文",
+    "page":"P001",
+    "parameters":{},
+    "steps":[
+      {"step":10,"action":"HOTKEY","focus":"editor","sequence":[["CTRL","A"]]},
+      {"step":20,"action":"READ_SELECTION","target":"C001"}
+    ]
   }
 }

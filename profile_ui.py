@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 import profiles
+import lessons
 
 
 def open_panel(app):
@@ -13,6 +14,7 @@ def open_panel(app):
         return
     target=app.windows[index]
     available=[]
+    local={}
     try:
         for directory in sorted(profiles.ROOT.iterdir()):
             if not directory.is_dir():continue
@@ -26,7 +28,19 @@ def open_panel(app):
                 available.append((label,profile,wid))
     except OSError:
         app.write('无法打开 Profiles 目录，请检查是否完整解压')
-        return
+    try:
+        for path in sorted(lessons.root().glob('*.json')):
+            try:
+                profile=lessons.load(path)
+            except profiles.Invalid as exc:
+                app.write(exc)
+                continue
+            local[profile]=path
+            for wid,workflow in profile.workflows.items():
+                label=f"示教 · {profile.app['name']}  /  {workflow['name']}  ·  {path.stem[:6]}"
+                available.append((label,profile,wid))
+    except (OSError,profiles.Invalid) as exc:
+        app.write(exc)
     if not available:
         app.write('没有有效的流程配置')
         return
@@ -73,6 +87,7 @@ def open_panel(app):
         return profile.compile(wid,value.get() if param else '')
 
     def refresh(*_):
+        forget.configure(state='normal' if available[choice.current()][1] in local else 'disabled')
         try:
             p=plan()
             message=f"界面   {p.page['name']}\n\n"+p.preview()
@@ -94,6 +109,18 @@ def open_panel(app):
         window.destroy()
         app.start('profile',target,'',p,None,None)
 
+    def remove():
+        label,profile,_=available[choice.current()]
+        if profile not in local:return
+        if not messagebox.askyesno('删除示教',f'删除本机记录「{label}」？',parent=window):return
+        try:lessons.remove(local[profile])
+        except (OSError,profiles.Invalid) as exc:
+            messagebox.showerror('删除失败',str(exc),parent=window)
+            return
+        window.destroy()
+        app.write('已删除 '+label)
+    forget=ttk.Button(actions,text='删除示教',command=remove)
+    forget.pack(side='left',padx=5)
     go=ttk.Button(actions,text='执行一次',command=run,style='Primary.TButton')
     go.pack(side='right')
     choice.bind('<<ComboboxSelected>>',refresh)

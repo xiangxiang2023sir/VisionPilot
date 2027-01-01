@@ -21,13 +21,14 @@ from vision import Model
 import playback
 import engine
 import profile_ui
+import teach_ui
 from windows_port import WindowsPort,anchor_config
 from trial import open_trial,TrialSteps
 
 class App:
     def __init__(self,root):
         self.root=root
-        root.title('VisionPilot   /   Windows 视觉操作台   0.4.0')
+        root.title('VisionPilot   /   Windows 视觉操作台   0.5.0')
         W,H=win.metrics(0),win.metrics(1)
         root.geometry(f'{min(W-65,1090)}x{min(H-125,755)}+22+25')
         root.minsize(640,455)
@@ -76,6 +77,7 @@ class App:
         self.button(row,'AI 单步预览',lambda:self.begin('preview'))
         self.button(row,'AI 自动搜索',lambda:self.begin('auto'),True)
         row=self.row()
+        self.button(row,'人工示教…',lambda:teach_ui.open_panel(self,win),True)
         self.button(row,'移动到选点',lambda:self.begin('move'))
         self.button(row,'点击选点',lambda:self.begin('focus'))
         self.button(row,'输入搜索词',lambda:self.begin('type'))
@@ -186,7 +188,7 @@ class App:
             c.create_oval(cx-7,cy-7,cx+7,cy+7,outline='#ff5748',width=3)
 
     def pick(self,e):
-        if self.busy or not self.frame:return
+        if self.busy or not self.frame or not self.result_target:return
         x,y=(e.x-self.left)*self.step,(e.y-self.top)*self.step
         w,h=self.frame.rect[2:]
         if not (0<=x<w and 0<=y<h):return
@@ -420,11 +422,14 @@ class App:
             self.reset()
             self.write(json.dumps(asdict(outcome),ensure_ascii=False))
             self.status.set(outcome.status+' · '+outcome.message)
-            if outcome.status in ('READY','SUCCESS','ALREADY_DONE'):
+            if outcome.status in ('READY','SUCCESS','ALREADY_DONE') or (
+                    outcome.status=='PENDING' and outcome.action=='SCREENSHOT' and
+                    frame is not None and not self.cancel.is_set() and outcome.error_code=='E3002'):
                 if frame:
                     self.frame=frame
                     self.photo=tk.PhotoImage(data=frame.png(),format='png')
-                    self.result_target=self.target
+                    if outcome.status!='PENDING':
+                        self.result_target=self.target
                     self.draw()
                 self.root.lift()
             return

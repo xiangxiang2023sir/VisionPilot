@@ -173,7 +173,7 @@ class Home:
         self.nav = NAV
         self.apps, self.rows = {}, {}
         self.last_app = None
-        root.title('VisionPilot    0.8.2'+('    离线演示' if api.demo else ''))
+        root.title('VisionPilot    0.9.0'+('    离线演示' if api.demo else ''))
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
         scale = max(1.,float(root.tk.call('tk','scaling'))*.75)
         root.geometry(f'{min(width-60,round(scale*1100))}x{min(height-110,round(scale*700))}')
@@ -243,7 +243,7 @@ class Home:
         elif action == 'status':
             review(self.root, '运行状态', '当前提示', self.status.get(), '关闭')
         else:
-            actions = {'learn':self.learn, 'add':self.add, 'logs':self.logs,
+            actions = {'explore':self.explore, 'learn':self.learn, 'add':self.add, 'logs':self.logs,
                        'import':self.install, 'export':self.export, 'tools':self.tools,
                        'trial':lambda:self.tools(True)}
             if action in actions:
@@ -471,6 +471,15 @@ class Home:
     def logs(self):
         logs = '\n'.join(row['message'] for row in self.api.get_logs())
         review(self.root, '运行日志', '本次运行的记录', logs or '暂无日志', '关闭')
+
+    def explore(self):
+        from explore_ui import open_learning
+        self.in_tools=True
+        try:
+            open_learning(self.root,self.api,self.credentials(),self.current)
+        finally:
+            self.in_tools=False
+            self.show()
 
     def tools(self, trial=False):
         self.in_tools = True

@@ -454,6 +454,10 @@ class WindowsPilot(Pilot):
                 outcome=engine.run(model,port,log)
                 self.events.put(('profile',(outcome,port.frame)))
                 return
+            if mode=='explored':
+                from explore_port import replay
+                self.events.put(('navigation_verified', replay(self,model)))
+                return
             if mode=='tencent_result':
                 event,result=self._tencent_result(desk,term,model,log)
                 self.events.put((event,result))
@@ -514,5 +518,5 @@ class WindowsPilot(Pilot):
                                      'E3002' if sent else 'E1002',reason)
                 self.events.put(('profile',(result,None)))
                 return
-            sent=clicked or (mode in ('focus','play','pause','tencent_result') and desk.manual_sent is True)
+            sent=clicked or (mode in ('focus','play','pause','tencent_result','explored') and desk.manual_sent is True)
             self.events.put(('click_pending' if sent else 'fail',reason))

@@ -361,6 +361,7 @@ class Workspace(Paint):
                 self.button(('export',),a+125,cy-18,90,'导出','upload',h=36)
         else:
             self.button(('learn',),a,cy-19,142,'学习新功能','plus','primary')
+            self.button(('explore',),a+150,cy-19,104,'学习软件')
         h -= banner+gap
         y += banner+gap
         self.box(x,y,w,h,16,PAPER,BORDER)

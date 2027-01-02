@@ -95,6 +95,11 @@ class SkillBook:
             for word in record['words']:
                 profile = fmt.bind(word, identity)
                 add('import/'+fmt.digest([app, word]), app, word['name'], '导入', profile, word=word)
+        if not self.api.demo:
+            from exploration import catalog
+            for key,title,edge in catalog():
+                add(key,edge['app'],title,'探索',word=edge)
+                entries[key][0]['portable']=False
         return entries
 
     def list_skills(self, software=None):
@@ -120,7 +125,11 @@ class SkillBook:
         identity = self.api.describe_window(target)
         exe, cls, title = identity
         check(fmt.application(*identity) == row['software'], '软件不匹配，请重新选择')
-        if profile:
+        if row['source']=='探索':
+            check(cls==word['source'],'请先回到学习时的窗口')
+            result=dict(ticket=uuid.uuid4().hex,target=target,page=word['before'],steps=1,
+                        preview=f"本机导航 · {word['before']} → {word['after']}\n点击「{word['button']}」一次，并独立核对页面标记。")
+        elif profile:
             plan = profile.compile(wid, params.get('text', ''))
             check(exe.casefold() in [p.casefold() for p in plan.app['processes']]
                   and matches(plan.page, cls, title), '窗口不匹配，请切换到学习时的页面')
@@ -139,10 +148,12 @@ class SkillBook:
             self.api._draft = None
             raise pf.Invalid('请重新预览并确认功能')
         _, key, target, identity, fingerprint = pending
-        row, profile, wid, _, current = self._entry(key)
+        row, profile, wid, edge, current = self._entry(key)
         check(fingerprint == current and self.api.describe_window(target) == identity,
               '功能或窗口已改变，请重新预览')
-        if profile:
+        if row['source']=='探索':
+            job=self.api._start('explored',target,model=edge)
+        elif profile:
             job = self.api.execute(ticket, confirmed=True)
         else:
             job = self.api.operate(wid, target, confirmed=True)
@@ -172,7 +183,16 @@ class SkillBook:
         row, _, _, word, _ = self._entry(key)
         check(confirmed is True and row['source'] != '内置', '仅可确认删除学习或导入的功能')
         imports = deepcopy(self.state['imports'])
-        if row['source'] == '学习':
+        if row['source']=='探索':
+            from exploration import Journal,path_for,digest
+            app=row['software']
+            journal=Journal(app,path_for(app))
+            for page,record in journal.data['pages'].items():
+                for name in list(record['items']):
+                    if 'map/'+digest([app,page,name])==key:
+                        record['items'][name]['status']='已移除'
+            journal.save()
+        elif row['source'] == '学习':
             self.api.list_actions()
             self.api.delete_lesson(key, confirmed=True)
         else:
@@ -186,7 +206,7 @@ class SkillBook:
         for key in keys:
             check(key in entries, '功能不存在')
             row, _, _, word, _ = entries[key]
-            check(row['software'] == app and word, '只能分享同一软件的可移植功能')
+            check(row['software'] == app and row['portable'] and word, '只能分享同一软件的可移植功能')
             if 'builtin' not in word:
                 word = dict(word, name=row['name'])
             words.append(word)

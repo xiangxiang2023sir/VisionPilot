@@ -217,7 +217,7 @@ class Windows:
             self.calls+=1
             data=self.model.inspect(PROMPT,frame,self.cancel,self.notify)
             self.check()
-            page,marker,items=parse(frame,data)
+            page,marker,items=parse(frame,data,self.log)
         else:
             # OCR-only is intentionally narrower. A hint alone never proves a page.
             page=hint

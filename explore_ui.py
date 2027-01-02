@@ -115,7 +115,7 @@ class Task:
                 self.port.assist=self.assist
                 self.port.snapshot_only=self.scan_only
                 self.port.notify=self.notify
-                self.port.log=lambda line:self.events.put(('log',line,'正在检查主窗口'))
+                self.port.log=lambda line:self.events.put(('log',line,'正在核对页面与功能'))
                 app=self.port.app
                 journal=ex.Journal(app,ex.path_for(app))
                 # Allow the user to park the pointer before the desktop guard arms.
@@ -161,7 +161,7 @@ def beijing(workspace):
 def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
     root.withdraw()
     box=tk.Toplevel(root)
-    box.title('学习软件  ·  VisionPilot 0.9.2')
+    box.title('学习软件  ·  VisionPilot 0.9.3')
     box.configure(bg='#eff7f3')
     ratio=max(1,float(root.tk.call('tk','scaling'))*.75)
     box.geometry(f"{min(round(760*ratio),root.winfo_screenwidth()-40)}x{min(round(685*ratio),root.winfo_screenheight()-90)}")

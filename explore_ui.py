@@ -68,6 +68,19 @@ class Task:
         self.pause=threading.Event()
         self.events,self.answers=queue.Queue(),queue.Queue()
         self.hwnd=target[0] if target else None
+        self.probing=False
+
+    def notify(self,line):
+        self.events.put(('network',line))
+
+    def test_connection(self):
+        try:
+            summary=self.model.probe(self.stop,self.notify)
+        except Halt as exc:
+            summary=str(exc)
+        except Exception:
+            summary='接口测试失败，请核对配置'
+        self.events.put(('done','已停止' if self.stop.is_set() else summary))
 
     def check(self):
         require(not self.stop.is_set() and not (self.w and self.w.pressed(0x77)),'已停止，未完成的动作请先人工核对')
@@ -100,6 +113,8 @@ class Task:
                 require(any(r['target']==self.target for r in rows),'目标窗口已改变')
                 self.port=Windows(api,self.target,self.model,self.check,self.ask)
                 self.port.assist=self.assist
+                self.port.snapshot_only=self.scan_only
+                self.port.notify=self.notify
                 app=self.port.app
                 journal=ex.Journal(app,ex.path_for(app))
                 self.stop.wait(.65)
@@ -108,6 +123,7 @@ class Task:
                 journal=ex.Journal('practice.exe',None)
             self.journal=journal
             def emit(line,counts):
+                self.observed=True
                 self.events.put(('log',line,counts))
             self.check()
             explorer=ex.Explorer(self.port,journal,emit,self.check,self.limit,self.depth,self.refresh)
@@ -117,7 +133,7 @@ class Task:
             summary=str(exc)
         except Exception as exc:
             summary='已停止，读取失败（'+type(exc).__name__+'）。请检查学习记录或视觉接口。'
-        if hasattr(self,'journal') and self.journal.data.get('pages'):
+        if hasattr(self,'journal') and self.journal.data.get('pages') and hasattr(self,'observed'):
             try:
                 self.events.put(('log',format_map(self.journal),self.journal.counts()))
             except (KeyError,ValueError,AttributeError,TypeError):
@@ -134,7 +150,7 @@ def beijing(workspace):
 def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
     root.withdraw()
     box=tk.Toplevel(root)
-    box.title('学习软件  ·  VisionPilot')
+    box.title('学习软件  ·  VisionPilot 0.9.1')
     box.configure(bg='#eff7f3')
     ratio=max(1,float(root.tk.call('tk','scaling'))*.75)
     box.geometry(f"{min(round(760*ratio),root.winfo_screenwidth()-40)}x{min(round(685*ratio),root.winfo_screenheight()-90)}")
@@ -210,6 +226,34 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
             log(format_map(ex.Journal(app,ex.path_for(app))))
         except (Halt,ValueError,KeyError,OSError):
             status.set('请选中已学习的软件，并检查本机记录。')
+    def new_log(title):
+        output.configure(state='normal')
+        output.delete('1.0','end')
+        output.configure(state='disabled')
+        progress.set(title)
+        log('—— '+title+' ——')
+    def get_model():
+        endpoint,model_name,key=(e.get().strip() for e in fields)
+        require(not (values[2] and key==values[2] and endpoint!=values[0]),
+                '切换接口后，请填入新接口专用的视觉密钥。')
+        return Model(endpoint,model_name,key)
+    def test_connection():
+        nonlocal task
+        if task or demo:
+            return
+        try:
+            model=get_model()
+            notice=('向 '+urlsplit(model.url).netloc+' 发送一张程序生成的 128×128 纯色图，用来测试 '+model.name+
+                    '。不截屏、不操作软件。会调用一次模型，可能计费。')
+            if not messagebox.askokcancel('测试视觉接口',notice,parent=box):
+                return
+            new_log('测试视觉接口')
+            status.set('正在测试，请稍候。按 F8 停止等待。')
+            task=Task(w,None,model,0,0,False,False,True)
+            task.probing=True
+            threading.Thread(target=task.test_connection,daemon=True).start()
+        except (Halt,ValueError) as exc:
+            status.set(str(exc) if isinstance(exc,Halt) else '请核对视觉接口地址。')
     def start(scan_only,practice=False):
         nonlocal task
         if task:
@@ -219,14 +263,13 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
             target=None if mock else selected()
             model=None
             if cloud.get() and not mock:
-                endpoint,model_name,key=(e.get().strip() for e in fields)
-                require(not (values[2] and key==values[2] and endpoint!=values[0]),
-                        '切换接口后，请填入新接口专用的视觉密钥。')
-                model=Model(endpoint,model_name,key)
+                model=get_model()
             if not mock:
                 scope='只读识别，不发送点击。' if scan_only else '允许在所选软件内依次单击可核对的导航入口，并尝试返回。请勿移动鼠标。'
                 notice=('本轮将把所选窗口及其子页面的完整截图发到 '+urlsplit(model.url).netloc+
                         '，最多 64 次，可能计费。请先移开敏感资料。' if model else '仅在本机读取 Windows 控件和文字。')
+                if scan_only and model:
+                    notice='仅发送一次所选窗口截图到 '+urlsplit(model.url).netloc+'，可能计费。请移开敏感信息。'
                 if refresh.get():
                     scope+='\n重新检查会复测既有入口和待复核步骤，请先恢复首页。'
                 if not messagebox.askokcancel('开始前请核对',target[2]+'\n'+scope+'\n'+notice,parent=box):
@@ -234,7 +277,7 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
             task=Task(None if mock else w,target,model,int(limit.get()),int(depth.get()),
                       refresh.get(),assist.get(),scan_only)
             status.set('学习中。可按 F7 查看进度，按 F8 停止。')
-            log('—— 离线演练 ——' if mock else '—— 主窗口学习 ——')
+            new_log('离线演练' if mock else ('首轮识别' if scan_only else '主窗口学习'))
             if not mock:
                 box.iconify()
                 w.activate(target[0])
@@ -244,7 +287,7 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
             status.set(str(exc) if isinstance(exc,Halt) else '请检查步数、深度和接口。')
             box.deiconify()
     def pause():
-        if task and not waiting:
+        if task and not task.probing and not waiting:
             task.pause.set()
     def stop():
         if task:
@@ -288,6 +331,13 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
                 if kind=='log':
                     log(data[0])
                     progress.set(data[1])
+                elif kind=='network':
+                    log(data[0])
+                    if not task.stop.is_set():
+                        progress.set(data[0])
+                        if task.scan_only and not task.probing and not waiting:
+                            box.deiconify()
+                            status.set('已获取截图，可以移动鼠标。正在处理这一帧，不会点击。')
                 elif kind=='ask':
                     text,hwnd,paused=data
                     waiting=(hwnd,paused)
@@ -299,6 +349,10 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
                     skip.configure(text='结束' if paused else '跳过')
                     helpbar.pack(fill='x',before=output)
                 elif kind=='done':
+                    if task.probing:
+                        progress.set('接口测试结束 · 未读取桌面')
+                    elif not hasattr(task,'observed'):
+                        progress.set('本轮结束 · 未生成页面记录')
                     task=waiting=None
                     helpbar.pack_forget()
                     if closing:
@@ -334,6 +388,8 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
     visionbar=row()
     ttk.Checkbutton(visionbar,text='使用视觉模型识别页面（上传窗口截图）',variable=cloud).pack(side='left')
     btn(visionbar,'填入百炼北京接口',preset)
+    if not demo:
+        btn(visionbar,'测试接口',test_connection)
     fields=[]
     for i,(title,value) in enumerate(zip(('视觉接口','模型名称','视觉密钥'),values)):
         r=row()
@@ -367,7 +423,7 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
     skip=btn(helpbar,'跳过',lambda:reply(False))
     output=tk.Text(body,height=4,wrap='char',font=('Microsoft YaHei UI',10),relief='flat',padx=8,pady=6)
     output.pack(fill='both',expand=True)
-    log('选择首页后点「首轮识别」。检查候选清单，再点「开始 / 续学」。重点核对中断待复核项。')
+    log('启用视觉模型时可先点「测试接口」。选择首页后点「首轮识别」，检查清单后再点「开始 / 续学」。')
     box.protocol('WM_DELETE_WINDOW',close)
     box.bind('<F8>',lambda _:stop())
     try:

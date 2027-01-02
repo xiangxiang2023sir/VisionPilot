@@ -119,6 +119,8 @@ class Windows:
         self.cancel=api.cancel
         self.pointer=None
         self.calls=0
+        self.snapshot_only=False
+        self.notify=lambda message:None
 
     def desk(self,hwnd):
         w=self.w
@@ -149,11 +151,13 @@ class Windows:
             desk.guard()
         visible,shortcuts=read_labels(w,hwnd,frame,guard)
         guard()
+        require(w.process_windows(self.pid)==handles,'识别时窗口列表已变化')
+        cls,owner=w.window_class(hwnd),w.get_window(hwnd,w.GW_OWNER) or 0
         if self.model:
             require(self.calls<64,'本轮视觉请求已达 64 次上限')
             self.calls+=1
-            data=self.model._request(PROMPT,frame,None,22)
-            guard()
+            data=self.model.inspect(PROMPT,frame,self.cancel,self.notify)
+            self.check()
             page,marker,items=parse(frame,data)
         else:
             # OCR-only is intentionally narrower. A hint alone never proves a page.
@@ -167,10 +171,12 @@ class Windows:
         # A model cannot turn an unverified page title into a replay marker.
         if marker not in visible:
             marker=next((n for n in HEADINGS if n in visible),'')
-        require(w.process_windows(self.pid)==handles,'识别时窗口列表已变化')
-        guard()
-        return Scene(self.app,w.window_class(hwnd),page,marker,items,visible,hwnd,
-                     w.get_window(hwnd,w.GW_OWNER) or 0,frame,handles,shortcuts)
+        # A read-only scan ends at the original snapshot. Interactive use still
+        # requires the same foreground window and stationary pointer after inference.
+        if not self.snapshot_only:
+            require(w.process_windows(self.pid)==handles,'识别时窗口列表已变化')
+            guard()
+        return Scene(self.app,cls,page,marker,items,visible,hwnd,owner,frame,handles,shortcuts)
 
     def offer(self,scene,name):
         if not getattr(self,'assist',True):
@@ -184,6 +190,7 @@ class Windows:
         return answer
 
     def act(self,scene,name,manual=False):
+        require(not self.snapshot_only,'首轮识别禁止点击')
         w=self.w
         desk=self.desk(scene.window)
         require(scene.handles==w.process_windows(self.pid) and

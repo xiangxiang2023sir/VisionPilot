@@ -173,7 +173,7 @@ class Home:
         self.nav = NAV
         self.apps, self.rows = {}, {}
         self.last_app = None
-        root.title('VisionPilot    0.9.0'+('    离线演示' if api.demo else ''))
+        root.title('VisionPilot    0.9.1'+('    离线演示' if api.demo else ''))
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
         scale = max(1.,float(root.tk.call('tk','scaling'))*.75)
         root.geometry(f'{min(width-60,round(scale*1100))}x{min(height-110,round(scale*700))}')

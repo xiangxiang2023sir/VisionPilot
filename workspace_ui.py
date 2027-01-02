@@ -360,8 +360,11 @@ class Workspace(Paint):
             if count:
                 self.button(('export',),a+125,cy-18,90,'导出','upload',h=36)
         else:
-            self.button(('learn',),a,cy-19,142,'学习新功能','plus','primary')
-            self.button(('explore',),a+150,cy-19,104,'学习软件')
+            if app.api.demo:
+                self.button(('learn',),a,cy-19,142,'学习新功能','plus','primary')
+            else:
+                self.button(('explore',),a,cy-19,142,'人工示教','plus','primary')
+                self.button(('learn',),a+150,cy-19,104,'控件示教')
         h -= banner+gap
         y += banner+gap
         self.box(x,y,w,h,16,PAPER,BORDER)
@@ -379,7 +382,7 @@ class Workspace(Paint):
         i = self.pager('rows',x+w-15,y+33,len(rows),capacity)
         self.line(BORDER,1,(a,y+64),(x+w-pad,y+64))
         if not rows:
-            message = '没有匹配的功能' if app.rows else ('暂无功能，可导入本地词典' if library else '还没有功能，点击上方「学习新功能」开始')
+            message = '没有匹配的功能' if app.rows else ('暂无功能，可导入本地词典' if library else '还没有功能，请用上方按钮开始示教')
             self.text(x+w/2,y+(h+64)/2,message,14,MUTED,anchor='center')
         for j,row in enumerate(rows[i:i+capacity]):
             cy = y+64+(j+.5)*rh
@@ -413,19 +416,10 @@ class Workspace(Paint):
         self.box(x,y,w,h,16,PAPER,BORDER)
         self.text(x+30,y+39,'设置',23,INK,True)
         self.line(BORDER,1,(x+30,y+73),(x+w-30,y+73))
-        self.text(x+30,y+106,'视觉模型',17,INK,True)
-        if demo:
-            self.text(x+30,y+143,'离线演示使用模拟窗口，不连接模型，也不操作真实电脑。',14,MUTED)
-        else:
-            self.text(x+30,y+135,'仅本次运行有效。手动学习和本地测试无需填写。',14,MUTED)
-            row = min(60,(h-246)/3)
-            for j,name in enumerate(('完整接口地址','模型名称','API Key')):
-                cy = y+146+(j+.5)*row
-                self.text(x+30,cy,name,14)
-                width = min(552,w-210)
-                focused = self.entry(self.home.model[j],x+178,cy,width-24,j==2)
-                self.box(x+166,cy-row*.38,width,row*.76,7,None,GREEN if focused else BORDER)
-            self.text(x+166,y+157+row*3,'接口地址以 /chat/completions 结尾。',12,MUTED)
+        self.text(x+30,y+106,'人工示教',17,INK,True)
+        self.text(x+30,y+146,'选择目标窗口，按 F6 记下按钮位置。',14,MUTED)
+        self.text(x+30,y+177,'F5 记录局部锚点，F7 只定位，F8 停止。',14,MUTED)
+        self.text(x+30,y+208,'坐标词典在人工示教窗口中导入与导出。',14,MUTED)
         self.line(BORDER,1,(x+30,y+h-71),(x+w-30,y+h-71))
         self.button(('tools',),x+30,y+h-54,114,'高级工具')
         if not demo:

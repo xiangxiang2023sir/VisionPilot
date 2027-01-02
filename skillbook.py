@@ -7,6 +7,7 @@ import uuid
 
 import dictionary as fmt
 import lessons
+from core import Halt
 from navigation import matches
 import profiles as pf
 from profiles import check
@@ -96,6 +97,19 @@ class SkillBook:
                 profile = fmt.bind(word, identity)
                 add('import/'+fmt.digest([app, word]), app, word['name'], '导入', profile, word=word)
         if not self.api.demo:
+            import points
+            try:
+                rows=points.Library().rows
+            except (ValueError, OSError, RuntimeError, RecursionError, Halt):
+                rows={}
+                self.api._log('无法读取人工示教词典，请检查文件')
+            for key,word in rows.items():
+                add(key,word['app'],word['name'],'示教点',word=word)
+                item=entries[key][0]
+                item['portable']=False  # Separate points format with local visual references.
+                if word['mode'] in points.SLIDERS or word['mode']=='text':
+                    item['parameters']={'text':'string'}
+                item['point_mode']=word['mode']
             from exploration import catalog
             for key,title,edge in catalog():
                 add(key,edge['app'],title,'探索',word=edge)
@@ -125,7 +139,15 @@ class SkillBook:
         identity = self.api.describe_window(target)
         exe, cls, title = identity
         check(fmt.application(*identity) == row['software'], '软件不匹配，请重新选择')
-        if row['source']=='探索':
+        if row['source']=='示教点':
+            import points,point_win
+            check(point_win.accepts(self.api.win,target,word),'请选择示教时的窗口或播放器')
+            arg=params.get('text','')
+            points.parameter(word['mode'],arg)
+            result=dict(ticket=uuid.uuid4().hex,target=target,page=word['page'],steps=1,
+                        preview=points.describe(word)+(' · 参数 '+arg if arg else '')+
+                        '\n请先确认页面。仅执行一次，实际效果需人工核对。')
+        elif row['source']=='探索':
             check(cls==word['source'],'请先回到学习时的窗口')
             result=dict(ticket=uuid.uuid4().hex,target=target,page=word['before'],steps=1,
                         preview=f"本机导航 · {word['before']} → {word['after']}\n点击「{word['button']}」一次，并独立核对页面标记。")
@@ -139,6 +161,8 @@ class SkillBook:
                           preview='使用本机已标定的播放键，检查播放状态。请先在高级工具中记住播放键。')
         result.update(name=row['name'], source=row['source'], software=row['software'])
         self.pending = (result['ticket'], key, target, identity, fingerprint)
+        if row['source']=='示教点':
+            self.pending+=(arg,)
         return result
 
     def execute(self, ticket, *, confirmed=False):
@@ -147,11 +171,13 @@ class SkillBook:
         if not pending or pending[0] != ticket or confirmed is not True:
             self.api._draft = None
             raise pf.Invalid('请重新预览并确认功能')
-        _, key, target, identity, fingerprint = pending
+        _, key, target, identity, fingerprint = pending[:5]
         row, profile, wid, edge, current = self._entry(key)
         check(fingerprint == current and self.api.describe_window(target) == identity,
               '功能或窗口已改变，请重新预览')
-        if row['source']=='探索':
+        if row['source']=='示教点':
+            job=self.api._start('point',target,model=(edge,pending[5]))
+        elif row['source']=='探索':
             job=self.api._start('explored',target,model=edge)
         elif profile:
             job = self.api.execute(ticket, confirmed=True)
@@ -183,7 +209,10 @@ class SkillBook:
         row, _, _, word, _ = self._entry(key)
         check(confirmed is True and row['source'] != '内置', '仅可确认删除学习或导入的功能')
         imports = deepcopy(self.state['imports'])
-        if row['source']=='探索':
+        if row['source']=='示教点':
+            from points import Library
+            Library().save([],remove=key)
+        elif row['source']=='探索':
             from exploration import Journal,path_for,digest
             app=row['software']
             journal=Journal(app,path_for(app))

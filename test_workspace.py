@@ -119,11 +119,11 @@ class WorkspaceTests(unittest.TestCase):
         self.draw(750,490)
         self.assertEqual([k for k in self.view.regions if k[0]=='test'],[('test','15')])
 
-    def test_model_secret_hidden_and_no_canvas_text(self):
+    def test_manual_settings_have_no_cloud_inputs(self):
         self.api.demo = False
         self.app.model[-1].get.return_value = 'private-model-key'
         self.app.show('设置')
         self.draw(750,490)
-        self.assertEqual(len(self.view.fields),3)
-        self.view.fields[-1].configure.assert_any_call(textvariable=self.app.model[-1],show='*')
+        self.assertNotIn('API Key',str(self.canvas.create_text.call_args_list))
+        self.assertIn('人工示教',str(self.canvas.create_text.call_args_list))
         self.assertNotIn('private-model-key', str(self.canvas.create_text.call_args_list))

@@ -173,7 +173,7 @@ class Home:
         self.nav = NAV
         self.apps, self.rows = {}, {}
         self.last_app = None
-        root.title('VisionPilot    0.9.3'+('    离线演示' if api.demo else ''))
+        root.title('VisionPilot    1.0.0'+('    离线演示' if api.demo else ''))
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
         scale = max(1.,float(root.tk.call('tk','scaling'))*.75)
         root.geometry(f'{min(width-60,round(scale*1100))}x{min(height-110,round(scale*700))}')
@@ -314,7 +314,7 @@ class Home:
             return
         params = {}
         if row['parameters']:
-            value = prompt(self.root, '测试功能', '输入本次使用的文字')
+            value = prompt(self.root, '测试功能', '输入 0 到 100 的百分比' if row.get('point_mode') in ('slider','slide_drag') else '输入本次使用的文字')
             if not value:
                 return
             params['text'] = value
@@ -332,9 +332,7 @@ class Home:
         if not target:
             return
         options = [('manual','手动教快捷键或选择控件 · 无需联网')]
-        if not self.api.demo:
-            options.insert(0, ('ai','让 AI 识别一个功能 · 先预览再发送'))
-        elif self.current == 'calculator.exe':
+        if self.api.demo and self.current == 'calculator.exe':
             options.insert(0, ('sample','示例 · 学习计算器清零（模拟，无模型）'))
         choice = choose(self.root, '学习新功能', options)
         if not choice:
@@ -351,18 +349,6 @@ class Home:
                                 methods=[dict(action='HOTKEY', sequence=[['ESC']], focus='non_edit')],
                                 verify='integer', result_id='CalculatorResults', expected='0', before=before))
             return
-        url, name, _ = self.credentials()
-        if not url or not name:
-            self.show('设置')
-            self.write('请先填写视觉服务地址和模型名称，或改用手动学习。')
-            return
-        task = prompt(self.root, 'AI 学习', '描述一个操作和预期结果，例如“清零后显示 0”')
-        if task and task.strip():
-            self.api.capture(target)
-            self.task = task.strip()
-            self.stage = 'capture'
-            self.write('正在获取目标窗口截图，尚未发送。')
-
     def candidate(self, lesson):
         plan = self.api.preview_lesson(self.target, **lesson)
         if review(self.root, '核对新功能', plan['name']+'  ·  '+plan['page'],
@@ -476,7 +462,7 @@ class Home:
         from explore_ui import open_learning
         self.in_tools=True
         try:
-            open_learning(self.root,self.api,self.credentials(),self.current)
+            open_learning(self.root,self.api,preferred=self.current)
         finally:
             self.in_tools=False
             self.show()

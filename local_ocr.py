@@ -14,6 +14,8 @@ $null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Str
 $null = [Windows.Storage.Streams.DataWriter, Windows.Storage.Streams, ContentType=WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType=WindowsRuntime]
 $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapPixelFormat, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapAlphaMode, Windows.Foundation, ContentType=WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType=WindowsRuntime]
 $null = [Windows.Globalization.Language, Windows.Foundation, ContentType=WindowsRuntime]
@@ -39,7 +41,9 @@ $null = Await ($writer.StoreAsync()) ([uint32])
 $null = $writer.DetachStream()
 $stream.Seek(0)
 $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$format = [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8
+$alpha = [Windows.Graphics.Imaging.BitmapAlphaMode]::Ignore
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync($format,$alpha)) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $result = Await ($ocr.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 $lines = @()
 foreach ($line in $result.Lines) {
@@ -80,5 +84,7 @@ def read(frame,target=None,timeout=8):
             if words:
                 lines.append(words)
         return lines
-    except (OSError,subprocess.TimeoutExpired,ValueError,KeyError,TypeError) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise Halt('Windows 本地文字识别超时') from exc
+    except (OSError,ValueError,KeyError,TypeError) as exc:
         raise Halt('未能读取 Windows 本地 OCR 结果') from exc

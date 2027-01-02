@@ -196,7 +196,7 @@ class PointTests(unittest.TestCase):
             self.move(115,260)
             yield 117
         with patch.object(point_ui,'hotkey_stream',fake):
-            _,r,_=point_ui.acquire(self.w,HOME,'click',keys,self.cancel,None)
+            _,r,_,_=point_ui.acquire(self.w,HOME,'click',keys,self.cancel,None)
             self.assertTrue(r['local'])
             self.assertEqual(len(r['points']),2)
         def esc(*a):yield 27
@@ -245,8 +245,9 @@ class PointTests(unittest.TestCase):
         self.w.window_title=lambda h:'设置' if h==41 else '腾讯视频'
         def press(*a):yield 117
         with patch.object(point_ui,'hotkey_stream',press):
-            _,record,_=point_ui.acquire(self.w,HOME,'click',(116,117,118),self.cancel,None)
+            _,record,_,active=point_ui.acquire(self.w,HOME,'click',(116,117,118),self.cancel,None)
             self.assertEqual(record['role'],'owned')
+            self.assertEqual(active,(41,29872,'设置'))
             self.w.pid=lambda h:411
             with self.assertRaises(Halt):
                 point_ui.acquire(self.w,HOME,'click',(116,117,118),self.cancel,None)

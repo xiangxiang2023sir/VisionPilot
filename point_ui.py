@@ -45,31 +45,41 @@ def acquire(w,target,mode,keys,stop,locate):
     try:
         for vk in stream:
             if vk==27:
-                raise Halt('已取消，未保存')
+                raise Halt('已结束示教，本次未保存。已保存的指令仍在词典中。')
             if vk==keys[2]:
                 require(not points and locate,'请先在词典中选择需要定位的功能')
                 return ('message',test_point(w,target,*locate,True,stop))
             if vk==keys[0]:
-                require(not points,'请在第一点之前按锚点键')
+                require(not points,'参照点须在目标之前记录，每条指令只记一次')
                 local=True
             # An independently titled popup can be opened by the user after arming.
             if not points and w.foreground()!=target[0]:
                 front=w.foreground()
                 require(front and w.pid(front)==target[1] and w.get_window(front,w.GW_OWNER)==target[0]
                         and not w.player_layer(target[0],front) and bool(w.window_title(front)),
-                        '请单独选择新窗口后示教。局部锚点和按钮须在同一窗口。')
+                        '请单独选择新窗口后示教。参照点和按钮须在同一窗口。')
                 active=(front,target[1],w.window_title(front))
             data,p,f=native.record(w,active,stop)
             require(meta is None or (data==meta and f.rect==origin),'多点示教期间窗口改变，未保存')
             meta,origin=data,f.rect
             points.append(p)
-            frame=f
+            if len(points)==1+int(local):
+                frame=f  # OCR must use the first target, never the reference or drag end.
             if len(points)==total+int(local):
                 require(not stop.is_set() and not w.pressed(0x77),'已取消')
-                return ('recorded',dict(meta,points=points,mode=mode,local=local),frame)
+                return ('recorded',dict(meta,points=points,mode=mode,local=local),frame,active)
             w.U.MessageBeep(0xffffffff)
     finally:
         stream.close()
+
+
+def read_name(frame,r):
+    try:
+        return native.suggestion(frame,r['points'][int(r['local'])])
+    except Halt as exc:
+        return '',[],str(exc)+'。可手填名称。'
+    except Exception:
+        return '',[],'本机文字识别未完成，请手填名称。'
 
 
 def test_point(w,target,r,value,locate,stop):
@@ -85,7 +95,7 @@ def open_panel(root,api,preferred=None,launch_path=None):
         return
     root.withdraw()
     box=tk.Toplevel(root)
-    box.title('人工示教  ·  VisionPilot 1.0')
+    box.title('人工示教  ·  VisionPilot 1.0.1')
     box.configure(bg='#f3f8f6')
     u=max(1,float(root.tk.call('tk','scaling'))*.75)
     box.geometry(f"{min(round(735*u),root.winfo_screenwidth()-32)}x{min(round(580*u),root.winfo_screenheight()-85)}")
@@ -97,7 +107,8 @@ def open_panel(root,api,preferred=None,launch_path=None):
     events=queue.Queue()
     stop=None
     closing=False
-    hint=tk.StringVar(box,'选择腾讯视频主窗口，把鼠标移到左侧「电影」，按 F6。')
+    last_page=None
+    hint=tk.StringVar(box,'先选腾讯视频首页，点「开始示教」，指向「电影」按 F6。回车保存并继续，Esc 结束。')
     desc=tk.StringVar(box)
     def row():
         line=tk.Frame(panel,bg=panel['bg'])
@@ -141,7 +152,8 @@ def open_panel(root,api,preferred=None,launch_path=None):
              'slide_drag':f'{b} 依次指向 0% 端、100% 端、当前滑钮中心',
              'drag':f'{b} 依次指向起点、终点','key':f'{b} 标记稳定图标，保存时填写快捷键',
              'text':f'{b} 指向空白输入框边缘的固定图标或文字'}.get(op,f'指向按钮按 {b}，无需点击')
-        desc.set(msg+f'   ·   可先按 {a} 记录局部锚点   ·   {c} 只定位')
+        desc.set(msg+f'   ·   回车保存并继续   ·   {c} 只定位\n'
+                 f'普通按钮不用 {a}。同窗口菜单可先对「倍速」按 {a} 记参照点，再对「1.5 倍」按 {b}。')
     def reload(select=None):
         nonlocal library
         library=pt.Library()
@@ -188,7 +200,9 @@ def open_panel(root,api,preferred=None,launch_path=None):
         require(tree.selection(),'请先选择一条示教指令')
         k=tree.selection()[0]
         return k,library.rows[k]
-    def edit(r,frame=None,key=None):
+    def edit(r,frame=None,key=None,active=None):
+        nonlocal last_page
+        resume=False
         dia=tk.Toplevel(box)
         dia.title('记录功能' if not key else '编辑功能')
         dia.transient(box)
@@ -206,10 +220,13 @@ def open_panel(root,api,preferred=None,launch_path=None):
             ent.pack(side='left',fill='x',expand=True)
             return ent
         name=field('指令名',r.get('name',''))
-        page=field('所属页面',r.get('page',{'main':'首页','player':'播放器','owned':'弹窗'}.get(r['role'],'主窗口')))
+        default_page={'main':'首页','player':'播放器','owned':'弹窗'}.get(r['role'],'主窗口')
+        if active and last_page and last_page[:2]==(active,r['role']):
+            default_page=last_page[2]
+        page=field('所属页面',r.get('page',default_page))
         line=ttk.Frame(form)
         line.pack(fill='x',pady=5)
-        ttk.Label(line,text='锚定方式',width=11).pack(side='left')
+        ttk.Label(line,text='窗口缩放时',width=11).pack(side='left')
         anchor=combo(line,tuple(pt.ANCHORS.values()),18)
         anchor.current(tuple(pt.ANCHORS).index(r.get('anchor','auto')))
         extra=None
@@ -217,9 +234,16 @@ def open_panel(root,api,preferred=None,launch_path=None):
             extra=field('滚轮 ±格数',str(r.get('option',-3)))
         if r['mode']=='key':
             extra=field('如 CTRL+F',r.get('option',''))
-        info=tk.StringVar(dia,'可直接输入名称。按回车保存，Esc 取消。')
-        ttk.Label(form,textvariable=info,wraplength=380).pack(anchor='w',pady=5)
-        def save(*_):
+        auto=frame is not None and use_ocr.get()
+        status='正在本机识别按钮文字…也可手填。' if auto else '本地识别已关闭，请手填名称。'
+        info=tk.StringVar(dia,status if not key else '按回车保存，Esc 取消。')
+        ttk.Label(form,textvariable=info,wraplength=365*u).pack(anchor='w',pady=5)
+        choices=ttk.Frame(form)
+        choices.pack(anchor='w')
+        if not key:
+            ttk.Label(form,text='回车保存并继续，下一项仍用同一动作。Esc 放弃本项并结束。').pack(anchor='w')
+        def save(again=False):
+            nonlocal resume,last_page
             try:
                 opt=None
                 if extra:
@@ -235,38 +259,56 @@ def open_panel(root,api,preferred=None,launch_path=None):
             except (Halt,ValueError,OSError) as exc:
                 info.set(str(exc))
                 return
+            if again:
+                last_page=(active,r['role'],word['page'])
+                resume=True
             dia.destroy()
             reload(pt.address(word))
             hint.set('已保存「'+word['name']+'」。定位只移动鼠标，实际效果请单独测试。')
         line=ttk.Frame(form)
         line.pack(fill='x',pady=(8,0))
-        ttk.Button(line,text='保存',command=save).pack(side='right')
-        ttk.Button(line,text='取消',command=dia.destroy).pack(side='right',padx=6)
-        dia.bind('<Return>',save)
+        if not key:
+            ttk.Button(line,text='保存并继续 ↵',command=lambda:save(True)).pack(side='right')
+        ttk.Button(line,text='保存' if key else '保存并结束',command=save).pack(side='right',padx=6)
+        ttk.Button(line,text='取消',command=dia.destroy).pack(side='right')
+        dia.bind('<Return>',lambda e:save(not key))
         dia.bind('<Escape>',lambda e:dia.destroy())
+        dia.bind('<F8>',lambda e:dia.destroy())
         dia.grab_set()
-        name.focus_set()
-        if frame is not None and use_ocr.get():
+        name.focus_force()
+        if auto:
             out=queue.Queue()
-            def read():
-                try:
-                    out.put(native.suggestion(frame,r['points'][int(r['local'])]))
-                except Exception:
-                    out.put('')
+            edited=False
+            def changed(*_):
+                nonlocal edited
+                edited=True
+            field_value=tk.StringVar(dia,name.get())
+            name.configure(textvariable=field_value)
+            field_value.trace_add('write',changed)
+            def choose(value):
+                field_value.set(value)
+                name.select_range(0,'end')
+                name.focus_set()
+                info.set('请核对名称后保存。')
             def poll_name():
                 try:
-                    value=out.get_nowait()
+                    value,others,msg=out.get_nowait()
                 except queue.Empty:
                     dia.after(100,poll_name)
                     return
-                if value and not name.get():
-                    name.insert(0,value)
-                    name.select_range(0,'end')
-                    info.set('本地 OCR 建议，请核对后保存。')
-            threading.Thread(target=read,daemon=True).start()
+                if not edited and not name.get():
+                    if value:
+                        choose(value)
+                    info.set(msg)
+                else:
+                    info.set('已保留手填内容。')
+                for v in others:
+                    ttk.Button(choices,text=v[:12],command=lambda v=v:choose(v)).pack(side='left',padx=2)
+            threading.Thread(target=lambda:out.put(read_name(frame,r)),daemon=True).start()
             dia.after(100,poll_name)
         box.wait_window(dia)
-    def run(fn,t):
+        return resume
+    def run(fn,t,teaching=False):
         nonlocal stop
         require(w.pid(t[0])==t[1] and w.window_title(t[0])==t[2],'窗口已改变，请刷新')
         stop=threading.Event()
@@ -275,21 +317,28 @@ def open_panel(root,api,preferred=None,launch_path=None):
         w.activate(t[0])
         def work():
             try:
-                if token.wait(.35):
+                if token.is_set() or (not teaching and token.wait(.35)):
                     raise Halt('已停止')
                 result=fn(token)
             except Exception as exc:
                 result=('message',str(exc) if isinstance(exc,(Halt,ValueError)) else '已停止 · '+type(exc).__name__)
             events.put(result)
         threading.Thread(target=work,daemon=True).start()
-    def start():
+    def start(active=None):
+        nonlocal last_page
         t=target()
+        if active is None:
+            last_page=None
+        elif active!=t:
+            require(w.pid(t[0])==t[1] and w.get_window(active[0],w.GW_OWNER)==t[0]
+                    and active[1]==t[1],'弹窗已变化，请重新选择窗口')
+
         keys_now,selected_mode=keyset(),mode()
         locate=None
         if tree.selection():
             item=selected()[1]
             locate=(item,'50%' if item['mode'] in pt.SLIDERS else '测试')
-        run(lambda token:acquire(w,t,selected_mode,keys_now,token,locate),t)
+        run(lambda token:acquire(w,t,selected_mode,keys_now,token,locate),active or t,teaching=True)
     def test(locate):
         k,r=selected()
         t=target()
@@ -373,7 +422,9 @@ def open_panel(root,api,preferred=None,launch_path=None):
             elif kind=='message':
                 hint.set(values[0])
             else:
-                edit(*values)
+                record,frame,active=values
+                if edit(record,frame,active=active) and not closing and not w.pressed(0x77):
+                    guarded(lambda:start(active))()
         if box.winfo_exists():
             box.after(50,poll)
     line=row()
@@ -395,12 +446,12 @@ def open_panel(root,api,preferred=None,launch_path=None):
     use_ocr=tk.BooleanVar(box,True)
     ttk.Checkbutton(line,text='本地识别名称',variable=use_ocr).pack(side='left')
     instructions()
-    tk.Label(panel,textvariable=desc,anchor='w',bg=panel['bg'],fg='#30594f',wraplength=620*u).pack(fill='x',pady=4)
+    tk.Label(panel,textvariable=desc,anchor='w',justify='left',bg=panel['bg'],fg='#30594f',wraplength=620*u).pack(fill='x',pady=4)
     line=row()
     button(line,'开始示教',start,True)
     button(line,'只定位',lambda:test(True))
     button(line,'执行一次',lambda:test(False))
-    label(line,'Esc 取消示教   ·   F8 停止')
+    label(line,'Esc 结束示教   ·   F8 停止')
     line=row()
     button(line,'编辑',lambda:edit(selected()[1],key=selected()[0]))
     button(line,'删除',remove)

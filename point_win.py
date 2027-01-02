@@ -61,15 +61,49 @@ def record(w,target,stop):
     return meta,point,f
 
 
+def name_crop(frame,xy):
+    """Double small labels for Windows OCR, retaining the cursor in crop coordinates."""
+    from core import Frame
+    x,y=xy
+    width,height=frame.rect[2:]
+    left,right=max(0,x-120),min(width,x+120)
+    top,bottom=max(0,y-42),min(height,y+42)
+    frame.pos([left,top,right,bottom])
+    rows=[]
+    for j in range(top,bottom):
+        line=frame.rgb[(j*width+left)*3:(j*width+right)*3]
+        rows.append(b''.join(line[i:i+3]*2 for i in range(0,len(line),3))*2)
+    crop=Frame(frame.fid,(0,0,(right-left)*2,(bottom-top)*2),b''.join(rows),frame.stamp)
+    return crop,((x-left)*2,(y-top)*2)
+
+
+def nearby_names(lines,cursor):
+    """Only prefill a clear same-row match. A tie is a choice, not a guess."""
+    from tencent_results import labels
+    x,y=cursor
+    scores={}
+    for s in labels(lines):
+        if not pt.valid_name(s.text) or not any(c.isalnum() for c in s.text):
+            continue
+        l,t,r,b=s.box
+        dx=max(l-x,x-r,0)/2
+        dy=max(t-y,y-b,0)/2
+        if dx>48 or dy>10:
+            continue
+        score=dx+3*dy
+        scores[s.text]=min(score,scores.get(s.text,math.inf))
+    names=sorted(scores,key=scores.get)[:3]
+    if not names:
+        return '',[], '附近没读到文字。纯图标请手填，有文字可对准文字重新示教。'
+    if len(names)>1 and scores[names[1]]-scores[names[0]]<12:
+        return '',names,'附近有多个名称，请点选一个或手填。'
+    return names[0],names[1:],'已填入本机识别的名称，请核对后保存。'
+
+
 def suggestion(frame,point):
     from local_ocr import read
-    from tencent_results import labels
-    x,y=point['xy']
-    width,height=frame.rect[2:]
-    region=[max(0,x-96),max(0,y-36),min(width,x+96),min(height,y+36)]
-    names={s.text for s in labels(read(frame,region,timeout=4)) if pt.valid_name(s.text)
-           and s.box[0]-5<=x<=s.box[2]+5 and s.box[1]-6<=y<=s.box[3]+6}
-    return next(iter(names)) if len(names)==1 else ''
+    crop,cursor=name_crop(frame,point['xy'])
+    return nearby_names(read(crop,timeout=8),cursor)
 
 
 def mouse(w,flag,data=0):

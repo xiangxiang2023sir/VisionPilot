@@ -115,9 +115,20 @@ class Task:
                 self.port.assist=self.assist
                 self.port.snapshot_only=self.scan_only
                 self.port.notify=self.notify
+                self.port.log=lambda line:self.events.put(('log',line,'正在检查主窗口'))
                 app=self.port.app
                 journal=ex.Journal(app,ex.path_for(app))
-                self.stop.wait(.65)
+                # Allow the user to park the pointer before the desktop guard arms.
+                if app=='qqlive.exe':
+                    self.stop.wait(.3)
+                    for _ in range(27):
+                        self.check()
+                        require(self.w.foreground()==self.hwnd and self.w.pid(self.hwnd)==self.target[1],
+                                '腾讯视频未在前台，请恢复主窗口再试')
+                        require(not any(self.w.pressed(k) for k in (1,2,4)),'准备期间检测到鼠标按键，已停止')
+                        self.stop.wait(.1)
+                else:
+                    self.stop.wait(.65)
             else:
                 self.port=Practice()
                 journal=ex.Journal('practice.exe',None)
@@ -150,7 +161,7 @@ def beijing(workspace):
 def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
     root.withdraw()
     box=tk.Toplevel(root)
-    box.title('学习软件  ·  VisionPilot 0.9.1')
+    box.title('学习软件  ·  VisionPilot 0.9.2')
     box.configure(bg='#eff7f3')
     ratio=max(1,float(root.tk.call('tk','scaling'))*.75)
     box.geometry(f"{min(round(760*ratio),root.winfo_screenwidth()-40)}x{min(round(685*ratio),root.winfo_screenheight()-90)}")
@@ -270,6 +281,8 @@ def open_learning(root,api,credentials=None,preferred=None,launch_path=None):
                         '，最多 64 次，可能计费。请先移开敏感资料。' if model else '仅在本机读取 Windows 控件和文字。')
                 if scan_only and model:
                     notice='仅发送一次所选窗口截图到 '+urlsplit(model.url).netloc+'，可能计费。请移开敏感信息。'
+                if api.describe_window(target)[0].casefold()=='qqlive.exe':
+                    scope=('确认后有 3 秒，请把鼠标移到腾讯视频窗口外的桌面空白处，不要点击。随后保持鼠标不动。\n'+scope)
                 if refresh.get():
                     scope+='\n重新检查会复测既有入口和待复核步骤，请先恢复首页。'
                 if not messagebox.askokcancel('开始前请核对',target[2]+'\n'+scope+'\n'+notice,parent=box):

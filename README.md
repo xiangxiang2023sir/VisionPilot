@@ -1,4 +1,4 @@
-# VisionPilot 0.9.1 · Windows 软件 AI 控制框架
+# VisionPilot 0.9.2 · Windows 软件 AI 控制框架
 
 **学习软件**　从 Start.bat 进入「我的软件 → 学习软件」。先识别主窗口，再探索能核对的导航、子页面和弹窗。支持人工示范、续学和本机词典复用。[操作步骤与验收清单](LEARNING.md)
 

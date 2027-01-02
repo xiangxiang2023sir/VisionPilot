@@ -4,7 +4,7 @@ import time
 import uuid
 from dataclasses import replace
 
-from core import Halt,require
+from core import Halt,Occluded,require
 from exploration import NAV,BACK,DENY,PROMPT,Scene,match,parse,short
 import local_ocr
 from tencent_results import labels
@@ -111,6 +111,58 @@ def guarded_click(w,desk,frame,box,handles,check):
     desk.perform(fresh,'manual_click',box,'',time.monotonic()+5)
 
 
+def first_home_frame(w,desk,check,log):
+    """A small same-process window is a reason to wait, never to bypass capture guards."""
+    hwnd,proc=desk.hwnd,desk.proc
+    def identity():
+        return w.box_of(hwnd),w.window_class(hwnd),w.get_window(hwnd,w.GW_OWNER) or 0
+    original=identity()
+    x,y,_,_=original[0]
+    handles=w.process_windows(proc)
+    waiting=None
+    # Limited to the very first frame, before registration or any input.
+    for attempt in range(21):
+        check()
+        desk.guard()
+        require(identity()==original,'等待期间主窗口位置或身份已改变，请刷新后重试')
+        current=w.process_windows(proc)
+        if waiting is not None:
+            require(current-{waiting}==handles-{waiting},'等待期间出现其他窗口变化，停止识别')
+        try:
+            frame=desk.capture()
+        except Occluded as exc:
+            h=exc.hwnd
+            if w.pid(h)!=proc or w.window_class(h)!='EVO_WidgetWin_0':
+                raise
+            r=w.W.RECT()
+            if not w.window_rect(h,w.C.byref(r)):
+                raise
+            width,height=r.right-r.left,r.bottom-r.top
+            if not (0<width<=320 and 0<height<=80) or waiting not in (None,h):
+                raise
+            owner=w.get_window(h,w.GW_OWNER) or 0
+            titled='有标题' if w.window_title(h) else '无标题'
+            cx,cy=desk.pointer
+            detail=(f'{exc} · 浮窗左上角相对客户区 ({r.left-x},{r.top-y})'
+                    f' · 相对鼠标 ({r.left-cx},{r.top-cy}) · 所有者 0x{owner:X} · {titled}')
+            if not attempt:
+                waiting=h
+                log('发现同进程小浮窗，等待遮挡消失。'+detail)
+            if attempt==20:
+                raise Occluded(h,detail+'。浮窗仍在遮挡，未上传截图。请移开浮条或将鼠标移到窗口外再试。') from None
+            desk.delay(.15)
+            continue
+        if waiting is not None:
+            # Require another completely unobstructed observation after settling.
+            desk.delay(.2)
+            check()
+            require(identity()==original and w.process_windows(proc)==current,
+                    '遮挡消失后窗口仍在变化，请等待稳定后再试')
+            frame=desk.capture()
+            log('遮挡已消失，重新截图通过。')
+        return frame,current
+
+
 class Windows:
     def __init__(self,api,target,model,check,ask):
         self.api,self.w,self.model,self.check,self.ask=api,api.win,model,check,ask
@@ -119,6 +171,8 @@ class Windows:
         self.cancel=api.cancel
         self.pointer=None
         self.calls=0
+        self.first=True
+        self.log=lambda message:None
         self.snapshot_only=False
         self.notify=lambda message:None
 
@@ -143,8 +197,13 @@ class Windows:
         self.current=hwnd
         w=self.w
         desk=self.desk(hwnd)
-        handles=w.process_windows(self.pid)
-        frame=desk.capture()
+        initial=self.first and hwnd==self.root and self.app=='qqlive.exe'
+        self.first=False
+        if initial:
+            frame,handles=first_home_frame(w,desk,self.check,self.log)
+        else:
+            handles=w.process_windows(self.pid)
+            frame=desk.capture()
         frame=replace(frame,fid=uuid.uuid4().hex[:12])
         def guard():
             self.check()
